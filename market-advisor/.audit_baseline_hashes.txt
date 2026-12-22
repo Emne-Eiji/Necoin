@@ -1,0 +1,14 @@
+﻿478D8EADA926A090  advisory.py
+5209AE3586D9BBD0  data.py
+6E845B6502A9C03D  engine.py
+7DE71CBE43A09EBD  features.py
+6B39CC46445298EA  live_context.json
+376C9042F108EFBA  llm_client.py
+B9C09FDBE88D4D21  make_knowledge.py
+B3DD93310C98EC4B  make_presentation.py
+6DDDE1A347557C2E  principles.py
+52F6C69D7D7017D0  README.md
+11140A4B66D05367  run_advisor.py
+CC310A282E140BC3  server.py
+7D007ABE470D201E  knowledge.json
+41B872DA9E145E52  index.html
