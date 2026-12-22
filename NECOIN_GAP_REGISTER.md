@@ -1,14 +1,14 @@
 # NECOIN GAP REGISTER — Assignment 001
-**Date:** 2026-12-22 · Companion to `NECOIN_AUDIT_REPORT.md`
+**Date:** 2026-12-22 · Companion to `NECOIN_AUDIT_REPORT.md` · **REV. 2 (2026-12-22):** severity labels below are corrected in place per the agreed severity addendum; original labels remain identifiable in git history at commit 310e9a7. Reconciled rollup and rationale: `NECOIN_METHODOLOGICAL_ADDENDUM_REV2.md`, C-1.
 **Classification key:** [C] Critical · [H] High · [M] Medium · [L] Low · [V] Verified-OK
 **Type key:** DEFECT = confirmed defect · REC = recommendation · ASSUMPTION = unverified assumption
 
 ---
 
-## G-01 · No version control — [C] DEFECT
+## G-01 · No version control — [H] DEFECT
 **Evidence:** `git rev-parse` fails at repo root and `prompt-suite/`; no `.git` in tree.
 **Impact:** every artifact (manifest, prompts, knowledge store, engine) has no baseline, no diffability, no rollback. The suite's own rule 8 ("never hand-edit generated files; change the source and rebuild") is unenforceable without history.
-**Fix:** `git init` at NECOIN root, initial commit, remote backup. See roadmap R-0.1.
+**Fix:** controlled git-baseline procedure — inventory, secret scanning, config/dataset/provenance review, explicit allowlist, staged-content verification — before the first commit; remote backup only after review. See roadmap R-0.1 and Addendum Rev. 2, C-6.
 
 ## G-02 · No out-of-sample validation of any forecast — [C] DEFECT (for the product)
 **Evidence:** `market-advisor/engine.py` computes distributions on full history only; no backtest, train/test, or walk-forward code exists in the directory.
@@ -40,7 +40,7 @@
 **Impact:** a model deviation could put unsupported figures in user-facing prose; the platform's core guarantee ("model never creates numbers") is aspirational, not enforced.
 **Fix:** output validator: extract numerals from synthesis, require each to appear in the evidence bundle JSON; reject or flag on mismatch. R-1.5.
 
-## G-08 · Unauthenticated local API — [H] DEFECT (deployment-gating)
+## G-08 · Unauthenticated local API — [H] DEFECT — **REV. 2: elevated to Critical before any deployment beyond loopback or upon established credential exposure.** (deployment-gating)
 **Evidence:** `server.py` contains no auth/origin/CSRF/token logic (verified by string search); `/api/model` accepts writes; binds 127.0.0.1 only.
 **Impact:** any local process or malicious webpage (DNS-rebinding/CSRF style) can overwrite model config and exfiltrate the API key as a Bearer token to an attacker `base_url`.
 **Fix:** loopback token auth + Origin check + reject config writes without it, before any deployment beyond a personal laptop. R-1.4.
@@ -60,12 +60,12 @@
 **Impact:** advisories cannot be re-audited verbatim; two runs differ.
 **Fix:** temperature 0 + store synthesis text+hash in the prediction ledger. R-2.1.
 
-## G-12 · No trading-calendar / missing-session validation — [M] DEFECT
+## G-12 · No trading-calendar / missing-session validation — [L] DEFECT
 **Evidence:** features slice by session count; one silent gap found (2012-10-26→10-31); no exchange-calendar check.
 **Impact:** suspensions/halt-heavy names would produce distorted vol and horizons; AAPL/MSFT are clean, the future universe may not be.
 **Fix:** calendar cross-check + gap threshold that refuses or flags. R-1.3.
 
-## G-13 · No transaction-cost netting — [M] DEFECT
+## G-13 · No transaction-cost netting — [H] DEFECT
 **Evidence:** no cost model in `engine.py`; 24h median +0.04% < realistic round-trip cost; prose acknowledges this but numbers are pre-cost.
 **Impact:** short-horizon "central move" overstates tradable edge.
 **Fix:** report cost-adjusted medians at ≤1-week horizons. R-2.3.
@@ -102,7 +102,18 @@
 ---
 
 ### Rollup
-- Confirmed defects: 15 (3 Critical, 5 High, 6 Medium, 1 Low)
+- Confirmed defects: 15 (3 Critical, 5 High, 6 Medium, 1 Low) — **ORIGINAL LABELS, SUPERSEDED.** REV. 2 corrected rollup: 15 (2 Critical, 8 High, 4 Medium, 1 Low); see "REV. 2 corrected rollup" at the end of this file.
 - Unverified assumptions: 4 (2 High, 1 Medium, 1 Low) — all declared by the project itself except G-19
 - Recommendations only: 1 (G-20)
 - Verified-OK highlights: knowledge/model separation; engine determinism given vintage; fail-closed refusals; suite test health (651/651); guide currency; domain isolation.
+
+---
+
+## REV. 2 corrected rollup (agreed severity addendum)
+
+- **Confirmed defects (15):** 2 Critical (G-02, G-03) · 8 High (G-01, G-04, G-05, G-06, G-07, G-08†, G-13) · 4 Medium (G-09, G-10, G-11, G-15) · 1 Low (G-12).
+  † G-08 elevates to **Critical** before any deployment beyond loopback, or upon established credential exposure.
+- **Unverified assumptions (4):** G-16 [H], G-17 [H], G-18 [M], G-19 [L].
+- **Recommendations (1):** G-20.
+- Failure-class separation retained per reviewer direction: G-02/G-04/G-05/G-06/G-13 = validity of financial evidence; G-03 = software correctness; G-08 = security/operational integrity; G-01 = change control.
+- Rationale for every change from the original labels: `NECOIN_METHODOLOGICAL_ADDENDUM_REV2.md`, C-1.

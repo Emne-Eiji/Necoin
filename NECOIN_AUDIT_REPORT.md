@@ -3,6 +3,8 @@
 **Scope:** `D:\Alien_Workspace\Cherry Studio Workspace\NECOIN\` (142 files excl. caches)
 **Method note:** every finding below cites a file, function, or a command actually executed during this audit. No source file was modified. No dependency was installed; no API config was changed; no commits were made.
 
+> **REVISION NOTE (Rev. 2, 2026-12-22):** This report is preserved as the original audit record. Owner-review corrections — severity reconciliation, the corrected reading of the October 2012 gap (documented Hurricane Sandy closure, not missing data), point-in-time integrity distinctions, horizon-aware evaluation, the LLM numerical-output boundary, the safe-git-baseline procedure, and the hash-manifest correction — are recorded in `NECOIN_SEVERITY_ADDENDUM.md` (agreed severity set) and `NECOIN_METHODOLOGICAL_ADDENDUM_REV2.md` (corrections C-1…C-9), and are reflected in the marked inline edits below. Where this text and those documents differ, the addenda govern.
+
 ---
 
 ## 1. Repository integrity
@@ -55,7 +57,7 @@ Files inspected: `data.py`, `features.py`, `engine.py`, `principles.py`, `llm_cl
 | 4.1 | **Coverage:** AAPL/MSFT history = 3,771 sessions, first row 2011-12-22 (15y cap of the Yahoo call). Adequate for the horizons used; 1y-conditional samples n≈1,339. | `data.fetch_daily`, verified run | Verified |
 | 4.2 | **Corporate actions:** source is Yahoo closes (provider-adjusted for splits/dividends). Adjustment method/version not pinned; no independent verification; a provider-side restatement silently changes history. The observed 341.37→341.39 intraday drift is a symptom of unpinned vintages. | two-fetch diff this audit | **High** |
 | 4.3 | **Point-in-time:** rows filtered `date <= as_of`; regime labels computed strictly from data up to each anchor day (`engine.regime_series`). Real PIT discipline *within* the fetched file. Not defended against provider revisions (see 4.2). | code inspection | Verified (with caveat) |
-| 4.4 | **Calendar handling:** features slice by row count (21/63/252 *sessions*), so "1 week" = 5 sessions, "1 year" = 252 sessions; holidays are absorbed; one observed data gap 2012-10-26→10-31 passed silently. No trading-calendar validation, no missing-session detection. | `features.py`, gap scan this audit | Medium |
+| 4.4 | **Calendar handling:** features slice by row count (21/63/252 *sessions*), so "1 week" = 5 sessions, "1 year" = 252 sessions; holidays are absorbed; one observed data gap 2012-10-26→10-31 passed silently. No trading-calendar validation, no missing-session detection. **REV. 2:** the 2012 gap is the documented Hurricane Sandy closure (NYSE/Nasdaq closed Mon 10-29 and Tue 10-30 2012; reopening Wed 10-31) — a legitimate exchange closure, NOT missing observations. The calendar-validation requirement is retained as a recommended control that distinguishes scheduled/exceptional closures from unexpected missing sessions (Addendum Rev. 2, C-2). | `features.py`, gap scan this audit | Low (defect) / control retained |
 | 4.5 | **Overlapping windows:** the 1y distribution uses 3,519 windows with an effective independent sample of ≈13. Reported n (e.g. 1,339) overstates information by ~2 orders of magnitude at the 1y horizon. The report text *does* carry an autocorrelation caveat, but no de-overlapped statistic or block-bootstrap CI is computed. | computed this audit: 3,519 vs 13 | **High** |
 | 4.6 | **Probability calibration:** P(up)=51.1%, n=1,461 → naive SE 1.3pp, 95% CI [48.5%, 53.7%] — statistically indistinguishable from a coin flip; with overlap the true CI is wider. No reliability diagram, Brier score, or backtest of the P(up) estimates exists anywhere. | computed this audit | **High** |
 | 4.7 | **Quantile method:** `sorted[int(p*n)]` with no interpolation and no bootstrap; P2/P98 at n≈1,300 rests on single observations. Acceptable as descriptive percentiles; not valid prediction intervals. | `engine._quantile` | Medium |
@@ -106,6 +108,6 @@ Files inspected: `data.py`, `features.py`, `engine.py`, `principles.py`, `llm_cl
 
 **Absent:** anything that would let the platform *earn* confidence: prediction ledger, walk-forward backtest, calibration, discovery, surveillance, alerts.
 
-Severity rollup: **3 Critical** (no VCS; no OOS validation; no advisor tests) · **5 High** (data vintage/adjustment unpinned; overlapping-window n; uncalibrated probabilities; prompt-only LLM constraint; unauthenticated API) · remainder Medium/Low.
+Severity rollup (REV. 2, per the agreed severity addendum — supersedes the original rollup of 3 Critical / 5 High): **2 Critical** (no OOS validation G-02; no advisor tests G-03) · **8 High** (no VCS G-01; data vintage/adjustment unpinned G-04; overlapping-window n G-05; uncalibrated probabilities G-06; prompt-only LLM constraint G-07; unauthenticated API G-08 — elevated to Critical before any deployment beyond loopback or upon established credential exposure; no cost netting G-13) · remaining Medium/Low items unchanged. Full reconciled table: Addendum Rev. 2, C-1. · remainder Medium/Low.
 
 Companion documents: `NECOIN_GAP_REGISTER.md`, `NECOIN_RECOMMENDED_ROADMAP.md`.

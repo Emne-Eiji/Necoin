@@ -1,14 +1,31 @@
-﻿478D8EADA926A090  advisory.py
-5209AE3586D9BBD0  data.py
-6E845B6502A9C03D  engine.py
-7DE71CBE43A09EBD  features.py
-6B39CC46445298EA  live_context.json
-376C9042F108EFBA  llm_client.py
-B9C09FDBE88D4D21  make_knowledge.py
-B3DD93310C98EC4B  make_presentation.py
-6DDDE1A347557C2E  principles.py
-52F6C69D7D7017D0  README.md
-11140A4B66D05367  run_advisor.py
-CC310A282E140BC3  server.py
-7D007ABE470D201E  knowledge.json
-41B872DA9E145E52  index.html
+# NECOIN market-advisor integrity baseline (Rev. 2)
+# Generated: 2026-12-22, documentation revision only. No application file was modified.
+# Algorithm: SHA-256, FULL 64-hex lowercase digests. No truncation.
+# Coverage: every file under market-advisor/ EXCEPT:
+#   - __pycache__/  (bytecode caches; reproducible from sources)
+#   - out/          (generated advisory outputs and presentation binary;
+#                    regenerated on every run, excluded by design)
+# Relationship to the original baseline: the manifest published at commit 310e9a7 used
+#   16-character truncated SHA-256 prefixes and is preserved unmodified in git history
+#   as the original audit record. Truncated digests do NOT provide equivalent collision
+#   assurance. This Rev. 2 manifest supersedes it for verification purposes; it does not
+#   rewrite history and no original file was altered.
+# Verification: for each line below, compute SHA-256 of the named file (PowerShell:
+#   Get-FileHash <path> -Algorithm SHA256; POSIX: sha256sum <path>) and compare.
+# Regeneration: rescan market-advisor/ with the same exclusions; the procedure touches
+#   no application file.
+
+52f6c69d7d7017d0966d90518d04babc4043468ad36677c005e85baa1607c152  README.md
+478d8eada926a0901e7392d5c10bf8c1f8e83febb8fa8e5f24449c8222308479  advisory.py
+5209ae3586d9bbd0c9abdcceb973cf97bca2abc45186c496cee5055fc1a5fba0  data.py
+6e845b6502a9c03d538f9ebf4faef7c8143c99c39de520db903567ea35e45246  engine.py
+7de71cbe43a09ebde979287923807ba2afbf8e9eab49c103dc76b8c3b8690867  features.py
+7d007abe470d201e893b726bb7688f960b8296cf8947262bb35edec8a56364cb  knowledge/knowledge.json
+6b39cc46445298ea68c473e8250e0f2a0c99e02928d9d9b880d88b6d5c188773  live_context.json
+376c9042f108efba166a976de68878d55887b51d2b1e3fa78436d34996638c6a  llm_client.py
+b9c09fdbe88d4d2196f21403d912cb03bee91a0a01d538312f5420a7664ffa23  make_knowledge.py
+b3dd93310c98ec4b507ab2a663a92cd6bef020a6f945853f1876cbc9e934a7c4  make_presentation.py
+6ddde1a347557c2e83311053e844d172d24d39279b8bcc40c5935e996e06aff6  principles.py
+11140a4b66d05367195048ba2e3bf47d07b28cdac9ce1c5fef1caff16f9522fc  run_advisor.py
+cc310a282e140bc37c3fd8e17aefe02ec358bb53122f0902d330c8ead715a2d1  server.py
+41b872da9e145e5280b18b8ae2f53d855cf4cf9d6007c99f8e626d857ca92b7e  web/index.html

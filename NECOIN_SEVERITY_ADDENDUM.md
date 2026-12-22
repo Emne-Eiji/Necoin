@@ -1,5 +1,5 @@
 # NECOIN SEVERITY ADDENDUM & DEPENDENCY MAP — Assignment 001 (Rev. 1)
-**Date:** 2026-12-22 · Addendum to `NECOIN_AUDIT_REPORT.md` and `NECOIN_GAP_REGISTER.md`
+**Date:** 2026-12-22 · Addendum to `NECOIN_AUDIT_REPORT.md` and `NECOIN_GAP_REGISTER.md` · **Rev. 2 note (2026-12-22):** the agreed table in §1 has now been propagated into the audit report and gap register (labels corrected in place; original labels preserved in git history at 310e9a7). Conditional escalation criteria in §2 remain in force. Methodological corrections beyond severity: see `NECOIN_METHODOLOGICAL_ADDENDUM_REV2.md`.
 **Status:** severity classifications agreed with reviewer; read-only baseline preserved. **No implementation authorized.** No files were modified, no Git initialized, no dependencies installed, no configuration changed in producing this document.
 
 ---

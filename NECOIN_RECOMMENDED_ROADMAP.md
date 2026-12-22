@@ -1,4 +1,6 @@
 # NECOIN RECOMMENDED ROADMAP — Assignment 001
+
+> **REV. 2 (2026-12-22):** phase content below is preserved as the original plan. Corrections that supersede it — safe-git baseline (C-6), horizon-aware evaluation sequence (C-4), strengthened LLM numerical boundary (C-5), point-in-time labelling rules (C-3), corrected dependency ordering (C-8) — are in `NECOIN_METHODOLOGICAL_ADDENDUM_REV2.md` and govern where they conflict.
 **Date:** 2026-12-22 · Companion to `NECOIN_AUDIT_REPORT.md` and `NECOIN_GAP_REGISTER.md`
 **Principle:** earn confidence before adding features. Each phase has an exit gate stated as a measurable condition. Nothing here claims predictive accuracy; accuracy claims require Phase 2 evidence.
 
@@ -9,7 +11,7 @@
 
 | # | Action | Closes | Exit gate |
 |---|---|---|---|
-| R-0.1 | `git init` at NECOIN root; initial commit of everything; add `.gitignore` (`__pycache__`, `config.json`, `out/`); set up a remote backup. | G-01 | `git log` shows baseline commit; `git status` clean. |
+| R-0.1 | ~~`git init` and commit everything~~ **REV. 2 — superseded:** controlled baseline procedure — inventory & classification, secret scanning, config/generated/dataset/personal/provenance review, explicit allowlist, staged-content verification, `.gitignore` as backstop only; remote backup only after review (Addendum Rev. 2, C-6). | G-01 | `git log` shows baseline commit; `git status` clean. |
 | R-0.2 | Point `Makefile` `PY` at the real interpreter (or document full-path invocation). | G-15 | `make test` runs green from a fresh shell. |
 | R-0.3 | Loopback token auth + Origin check on all `/api/*` routes; refuse `/api/model` writes without it. | G-08 | Unauthenticated request to `/api/model` returns 401; browser UI still works. |
 
@@ -22,7 +24,7 @@
 | R-1.2 | Pin data vintage: append-only daily snapshot archive (hashed), pin Yahoo adjustment policy, alert on historical restatements (diff vs yesterday's snapshot). | G-04 | Two fetches on the same day produce identical history; a restatement raises a visible warning. |
 | R-1.3 | Trading-calendar cross-check; gap threshold that flags or refuses. | G-12 | A synthetic suspension/halt dataset is refused or flagged. |
 | R-1.4 | *(Done in Phase 0 for auth; here: key hygiene)* — key never logged, never echoed in `/api/status`; consider env-only key with no file fallback. | G-08 | grep audit: no key material in logs/responses. |
-| R-1.5 | **Output validator:** extract all numerals from LLM synthesis; require each to exist in the evidence bundle JSON; reject/flag mismatches; log validation result with the synthesis hash. | G-07 | Red-team prompt ("invent a number") produces a flagged rejection, not prose. |
+| R-1.5 | ~~numeral-presence validation~~ **REV. 2 — superseded:** typed numerical boundary — engine owns all numbers; schema-validated evidence structures; frontend renders from structures, not prose; LLM restricted to qualitative interpretation; any numeric reference in LLM text must carry an evidence-ID traceability marker that a validator resolves; LLM cannot modify forecasts, confidence, parameters, knowledge, or governance (Addendum Rev. 2, C-5). | G-07 | Red-team prompt ("invent a number") produces a flagged rejection, not prose. |
 | R-1.6 | Reconcile knowledge store with code: implement or amend PR-MR-01's reversal-tilt claim; add a knowledge changelog with version discipline. | G-09, G-10 | Every `role_in_engine` sentence maps to a named function or says "reserved". |
 
 ## Phase 2 — Earn the right to make predictions (weeks 3–8)
