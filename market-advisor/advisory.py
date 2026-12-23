@@ -24,8 +24,14 @@ def render(symbol, data, feats, horizons, principles, live):
       f"drawdown from 52w high: {feats['drawdown_from_52w_high']*100:+.1f}%")
     A(f"- Price-history fingerprint (sha256): `{data['data_sha256'][:32]}...` "
       f"source: {data['source']}")
-    A(f"- History used: {feats['n_rows']} daily rows, point-in-time filtered (no rows after "
-      f"{data['as_of']}).")
+    A(f"- History used: {feats['n_rows']} daily rows, observation-time filtered "
+      f"(no rows after {data['as_of']}).")
+    A(f"- Data vintage: **{data.get('vintage_classification', 'unclassified')}** "
+      f"— retrospective provider pull. The date filter proves observation-time "
+      f"integrity only; it does NOT prove historical data-vintage, "
+      f"corporate-action, or universe integrity (see provenance limitations).")
+    for w in data.get("calendar_warnings", []):
+        A(f"- Calendar warning: {w}")
     A("")
     if data["stale"]:
         A("> **STALE-DATA WARNING:** price data is older than 7 days. Treat every "
@@ -72,9 +78,12 @@ def render(symbol, data, feats, horizons, principles, live):
     A("## Honest limits (non-negotiable)")
     A("")
     A("- Overlapping forward windows are autocorrelated: effective sample size is "
-      "smaller than the raw counts shown. Ranges are indicative, not exact.")
+      "smaller than the raw counts shown (n_eff_blocks is the non-overlapping "
+      "equivalent). Ranges are indicative, not exact.")
     A("- Historical distributions describe the past; they do not promise it. "
       "Regime breaks (crises, policy shocks) sit outside every band shown.")
+    A("- P(up) is an empirical historical frequency on the selected sample, "
+      "not a calibrated forward probability.")
     A("- This is research-grade evidence synthesis, not investment advice, and it "
       "authorizes no capital. Position sizing, risk limits and execution are the "
       "human's decision (KMH golden rule 7).")
