@@ -1,0 +1,171 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/gate_decision",
+ "title": "gate_decision",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "gate_decision"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "enum": [
+    "R0",
+    "R3"
+   ]
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "gate_id": {
+   "type": "string",
+   "pattern": "^GATE-(0|1|2|3|4|5|X1|X2|M)$"
+  },
+  "gate_owner": {
+   "enum": [
+    "R0",
+    "R3",
+    "HUMAN"
+   ]
+  },
+  "decision": {
+   "enum": [
+    "pass",
+    "fail"
+   ]
+  },
+  "evaluated": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "check_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "predicate": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "pass",
+       "fail",
+       "error"
+      ]
+     },
+     "detail": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "check_id",
+     "predicate",
+     "status",
+     "detail"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 1
+  },
+  "bundle": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "slot": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256",
+     "slot"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "sequence": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "prev_hash": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "entry_hash": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "evaluated_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "gate_id",
+  "gate_owner",
+  "decision",
+  "evaluated",
+  "bundle",
+  "sequence",
+  "prev_hash",
+  "entry_hash",
+  "evaluated_at"
+ ],
+ "unevaluatedProperties": false
+}

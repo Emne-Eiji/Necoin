@@ -1,0 +1,147 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/human_approval",
+ "title": "human_approval",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "human_approval"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "HUMAN"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "approval_type": {
+   "enum": [
+    "capital_deployment",
+    "isolation_exception"
+   ]
+  },
+  "subject": {
+   "type": "object",
+   "properties": {
+    "artifact_id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "artifact_id",
+    "sha256"
+   ],
+   "additionalProperties": false
+  },
+  "approver_id": {
+   "type": "string",
+   "pattern": "^human:[a-z0-9_.-]+$"
+  },
+  "decision": {
+   "enum": [
+    "approved",
+    "rejected"
+   ]
+  },
+  "scope": {
+   "type": "string",
+   "minLength": 5
+  },
+  "conditions": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "expires_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "domains": {
+   "type": "array",
+   "items": {
+    "enum": [
+     "traditional",
+     "crypto"
+    ]
+   },
+   "minItems": 1
+  },
+  "covers": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+   }
+  },
+  "signature": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "approval_type",
+  "subject",
+  "approver_id",
+  "decision",
+  "scope",
+  "conditions",
+  "expires_at",
+  "domains",
+  "covers",
+  "signature"
+ ],
+ "unevaluatedProperties": false
+}

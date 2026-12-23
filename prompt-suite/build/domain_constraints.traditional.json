@@ -1,0 +1,124 @@
+{
+ "artifact_id": "DC-traditional",
+ "artifact_type": "domain_constraints",
+ "domain": "traditional",
+ "run_id": "build",
+ "produced_by": "M4",
+ "created_at": "2026-01-01T00:00:00Z",
+ "as_of": "2026-01-01T00:00:00Z",
+ "inputs": [],
+ "source_overlay": {
+  "file": "runtime/overlays/D1_traditional_markets.md",
+  "sha256": "c4a5f69a5160270a2e6729ad4c95f07a6d765e38c1de62bf51716e890ee9e6f9"
+ },
+ "constraints": [
+  {
+   "constraint_id": "TRAD-CAL-01",
+   "category": "market_calendar",
+   "applies_to": [
+    "S4",
+    "R2",
+    "C3"
+   ],
+   "rule": "Use each instrument's primary-venue session calendar: no signals or fills on closed sessions, early closes honoured, cross-venue series aligned by session. Overnight and weekend gaps are real returns; never forward-fill prices across a closed session as if it traded."
+  },
+  {
+   "constraint_id": "TRAD-PIT-01",
+   "category": "pit_data",
+   "applies_to": [
+    "S1",
+    "S2",
+    "S3",
+    "R1",
+    "R2",
+    "C4"
+   ],
+   "rule": "Fundamentals, filings and macro series enter only as first-release values stamped with their public availability time (filing acceptance or release timestamp), never the period-end date. Exclude restated values unless vintage-stamped; record both published_at and pit_known_at."
+  },
+  {
+   "constraint_id": "TRAD-SURV-01",
+   "category": "survivorship",
+   "applies_to": [
+    "S4",
+    "R2",
+    "C1"
+   ],
+   "rule": "Rebuild the universe as of each decision date from historical listing and index membership, including names later delisted, merged, renamed or removed. Include delisting returns; a missing final return is a data defect, never zero."
+  },
+  {
+   "constraint_id": "TRAD-EVT-01",
+   "category": "discrete_events",
+   "applies_to": [
+    "S3",
+    "S4",
+    "R2",
+    "C3"
+   ],
+   "rule": "Apply corporate actions (splits, dividends, mergers, spin-offs, ticker changes) by ex-date with consistent price and volume adjustment. Event windows use announcement timestamps, not effective dates. Earnings and macro releases are scheduled events with known times."
+  },
+  {
+   "constraint_id": "TRAD-TS-01",
+   "category": "timestamps",
+   "applies_to": [
+    "S1",
+    "S2",
+    "R1",
+    "R2"
+   ],
+   "rule": "Store timestamps in UTC with the venue session mapping. A daily bar is known only after the official close plus the vendor publication delay; trading at that same close needs explicit auction or fill modelling, otherwise fill at the next available price."
+  },
+  {
+   "constraint_id": "TRAD-COST-01",
+   "category": "execution_costs",
+   "applies_to": [
+    "S4",
+    "C1",
+    "C2"
+   ],
+   "rule": "Model commissions, bid-ask spread and market impact as a function of order size relative to average daily volume; apply tick-size and lot rounding; short positions add borrow fees and availability limits. A zero-cost result is invalid."
+  },
+  {
+   "constraint_id": "TRAD-VENUE-01",
+   "category": "venue_data_quality",
+   "applies_to": [
+    "S1",
+    "R2",
+    "R3",
+    "C2",
+    "C4"
+   ],
+   "rule": "Prefer consolidated feeds. Flag stale quotes, bad prints, odd-lot and auction handling, and vendor revisions. Pin vendor, dataset version and extraction date in the manifest; a replay on a different version is not a replay."
+  },
+  {
+   "constraint_id": "TRAD-LEV-01",
+   "category": "leverage_financing",
+   "applies_to": [
+    "S4",
+    "S5",
+    "C2"
+   ],
+   "rule": "Apply margin requirements, financing rates on long and short balances and borrow costs; respect leverage caps from the brief and broker or regulatory margin limits. Report returns net of financing."
+  },
+  {
+   "constraint_id": "TRAD-REG-01",
+   "category": "regulatory_compliance",
+   "applies_to": [
+    "R0",
+    "S5",
+    "C2"
+   ],
+   "rule": "Check short-sale restrictions and locate requirements, trading halts and circuit breakers, position-disclosure thresholds, material non-public information exposure of data sources, and market-manipulation and best-execution rules. Unresolved items go to human legal review, never assumed permitted."
+  },
+  {
+   "constraint_id": "TRAD-REGIME-01",
+   "category": "regime_definitions",
+   "applies_to": [
+    "S3",
+    "S5",
+    "C1",
+    "C3"
+   ],
+   "rule": "Define regimes from outcome-independent state variables known at decision time (volatility level, trend state, rate environment, liquidity stress). Fix thresholds on the training window before the manifest is frozen; each regime needs enough observations to test."
+  }
+ ]
+}

@@ -1,0 +1,114 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/research_brief",
+ "title": "research_brief",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "research_brief"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "HUMAN"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "objective": {
+   "type": "string",
+   "minLength": 10
+  },
+  "universe": {
+   "type": "string",
+   "minLength": 3
+  },
+  "date_range": {
+   "type": "object",
+   "properties": {
+    "start": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+    },
+    "end": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+    }
+   },
+   "required": [
+    "start",
+    "end"
+   ],
+   "additionalProperties": false
+  },
+  "constraints": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "max_trials": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "requested_by": {
+   "type": "string",
+   "pattern": "^human:[a-z0-9_.-]+$"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "objective",
+  "universe",
+  "date_range",
+  "constraints",
+  "max_trials",
+  "requested_by"
+ ],
+ "unevaluatedProperties": false
+}

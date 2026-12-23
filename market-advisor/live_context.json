@@ -1,0 +1,25 @@
+{
+  "AAPL": {
+    "as_of": "2026-12-22",
+    "bullets": [
+      "Q4 FY2026 beat: EPS $2.10 vs $1.99 est., revenue $114.48B (+11.7% y/y), record Services revenue $31.6B (simplywall.st, 2026-12-20).",
+      "Guidance: December-quarter revenue +7% to +10%, but gross margin guided DOWN to 45-46% from 47.9% on unprecedented memory costs (CFO, via Yahoo Finance 2026-12-11).",
+      "Six straight down sessions to a September-low close of $326.57 on 2026-12-17, then a +1.3% bounce to $342.01 on 2026-12-21 on 22% below-average volume (MarketBeat).",
+      "Valuation tension: ~36x trailing earnings vs 28 median; consensus FY2027 EPS ~$9.45 with only modest growth expected (247wallst 2026-12-17; MarketBeat 2026-12-22).",
+      "Street targets: average ~$345-350, ~7% upside to consensus; one outlier team (China Renaissance) at $425."
+    ],
+    "event_risk": "Late-January fiscal Q1 report is the key catalyst: margin landing inside the 45-46% guide and whether memory prices keep climbing decides the next leg.",
+    "refreshed_utc": "2026-12-22T16:42:08+00:00"
+  },
+  "MSFT": {
+    "as_of": "2026-12-22",
+    "bullets": [
+      "FQ1 2027 beat: revenue $92.3B (+18.8% y/y), Azure +48%, commercial RPO $677B (+73%) (MarketBeat 2026-12-18; Yahoo Finance).",
+      "Stock down ~10% in a month and ~5% YTD at ~$458-461 DESPITE the beat: heavy AI capex ('additions to property and equipment') is the pressure point (247wallst 2026-12-22; Yahoo Finance 2026-12-21).",
+      "Street consensus remains constructive: Moderate-to-Strong Buy, average target ~$608-634 (~38-48% upside); Citi trimmed target $680->$650 but kept Buy, calling near-term setup cautious and 2027 attractive (MarketBeat 2026-12-18; 247wallst 2026-12-22).",
+      "Two security flaws disclosed in one week in mid-December (Yahoo Finance 2026-12-15): an unquantified but real headline risk.",
+      "Peer-relative underperformance: down 5.3% over the past month while peers gained; underperformed peers by ~17% since the FQ1 report (247wallst 2026-12-22)."
+    ],
+    "event_risk": "AI-capex narrative and security headlines dominate the tape; the fundamentals beat is not being rewarded in the short run, so momentum and fundamentals point opposite ways right now."
+  }
+}

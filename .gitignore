@@ -1,0 +1,49 @@
+# NECOIN Phase 0 .gitignore — defensive backstop only.
+# The initial commit uses an explicit allowlist; this file prevents accidental
+# future staging of caches, secrets, and generated runtime state.
+# Rationale: every rule below maps to a category reviewed in Stage B/C of the
+# Phase 0 report. No rule hides project source, docs, tests, schemas, or the
+# checked-in prompt-suite build artifacts (build/ is intentionally NOT ignored:
+# the suite's own `make test` --check mode and the guide-coverage test require
+# them on disk, and their provenance is the manifest + prompt bodies).
+
+# --- Python bytecode / caches ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+
+# --- Credentials / local runtime configuration ---
+# llm_client.py save_config() writes the API key to market-advisor/config.json.
+# That path must never be committed. Env-based config (NECOIN_LLM_*) is the
+# documented alternative.
+market-advisor/config.json
+config.json
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+credentials.json
+
+# --- Generated advisor outputs (reproducible on every run) ---
+market-advisor/out/
+
+# --- Logs / temp / OS / editor noise ---
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Local databases ---
+*.db
+*.sqlite
+*.sqlite3

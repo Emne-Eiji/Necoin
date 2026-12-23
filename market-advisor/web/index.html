@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NECOIN Market Advisor</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#2d333b; --fg:#e6edf3; --dim:#8b949e;
+          --acc:#3fb950; --warn:#d29922; --bad:#f85149; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.55 -apple-system,'Segoe UI',Roboto,sans-serif; }
+  header { padding:18px 26px; border-bottom:1px solid var(--line); display:flex;
+           align-items:baseline; gap:14px; flex-wrap:wrap; }
+  h1 { font-size:19px; margin:0; } .sub { color:var(--dim); font-size:13px; }
+  main { max-width:1080px; margin:0 auto; padding:22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+          padding:18px 20px; margin-bottom:18px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input, select, textarea { background:#0d1117; color:var(--fg); border:1px solid var(--line);
+          border-radius:7px; padding:9px 12px; font:inherit; }
+  input:focus, textarea:focus { outline:1px solid var(--acc); }
+  button { background:var(--acc); color:#03130a; border:0; border-radius:7px;
+           padding:10px 18px; font-weight:600; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:wait; }
+  table { border-collapse:collapse; width:100%; font-size:13.5px; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 9px; text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:600; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:20px; font-size:12px;
+          border:1px solid var(--line); color:var(--dim); }
+  .pill.ok { color:var(--acc); border-color:var(--acc); }
+  .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .synth { white-space:pre-wrap; }
+  .err { color:var(--bad); } .note { color:var(--warn); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  label { font-size:12.5px; color:var(--dim); display:block; margin:8px 0 3px; }
+  details summary { cursor:pointer; color:var(--dim); }
+  .mono { font-family:Consolas,monospace; font-size:12px; }
+  @media (max-width:800px){ .grid2{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>NECOIN Market Advisor</h1>
+  <span class="sub">deterministic evidence engine + swappable AI synthesis. Knowledge lives in the store, never in the model.</span>
+  <span id="status" class="pill">checking…</span>
+</header>
+<main>
+  <div class="card">
+    <div class="row">
+      <input id="sym" value="AAPL" style="width:110px" placeholder="TICKER">
+      <input id="question" placeholder="optional question (e.g. 'how does the memory-cost guide change the 1-month read?')" style="flex:1;min-width:260px">
+      <button id="go">Run advisory</button>
+      <button id="ev" class="secondary">Evidence only (no AI)</button>
+    </div>
+    <div id="msg" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card" id="evidenceCard" style="display:none">
+    <h3 style="margin-top:0" id="evTitle"></h3>
+    <div id="evMeta" class="sub"></div>
+    <table id="evTable"></table>
+    <div id="evLive" style="margin-top:12px"></div>
+  </div>
+
+  <div class="card" id="synthCard" style="display:none">
+    <h3 style="margin-top:0">AI synthesis <span id="synthModel" class="pill"></span></h3>
+    <div class="synth" id="synthText"></div>
+    <div class="sub" style="margin-top:10px">Research synthesis, not investment advice. Numbers above come from the engine; the model interprets them and is forbidden from creating new ones.</div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Model settings &amp; knowledge store</summary>
+      <div class="grid2">
+        <div>
+          <label>Base URL (any OpenAI-compatible endpoint)</label>
+          <input id="baseUrl" placeholder="https://api.openai.com/v1">
+          <label>Model</label>
+          <input id="model" placeholder="e.g. gpt-5.6-sol / anthropic model / local">
+        </div>
+        <div>
+          <label>API key (stored locally in config.json on this machine only)</label>
+          <input id="apiKey" type="password" placeholder="sk-...">
+          <div style="margin-top:10px"><button id="save" class="secondary">Save model settings</button></div>
+        </div>
+      </div>
+      <div id="knInfo" class="sub" style="margin-top:12px"></div>
+    </details>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => (s||'').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+async function refreshStatus(){
+  try {
+    const s = await (await fetch('/api/status')).json();
+    const el = $('status');
+    if (s.model_configured){ el.textContent = 'model: ' + s.model; el.className='pill ok'; }
+    else { el.textContent = 'no model configured'; el.className='pill bad'; }
+    $('knInfo').textContent = `Knowledge store v${s.knowledge_version} — ${s.n_principles} principles, `
+      + `sha256 ${ (s.principles_sha256||'').slice(0,24) }… — independent of the AI model; swap models freely.`;
+  } catch(e){ $('status').textContent='server offline'; $('status').className='pill bad'; }
+}
+
+function evidenceBlock(d){
+  $('evidenceCard').style.display='block';
+  $('evTitle').textContent = d.symbol + ' — deterministic evidence';
+  const f = d.features;
+  $('evMeta').textContent = `as-of ${d.as_of} · close ${f.last_close} · vol regime ${f.vol_regime} · `
+    + `trend ${f.trend_50_200} · ${f.n_rows} days · sha256 ${d.data_sha256.slice(0,16)}…`;
+  let h = '<tr><th>Horizon</th><th>Median</th><th>80% range</th><th>95% range</th><th>P(up)</th>'
+        + '<th>Dir conf</th><th>Mag conf</th><th>Basis (n)</th></tr>';
+  for (const r of d.horizons){
+    if (r.refused){ h += `<tr><td>${r.horizon}</td><td colspan="7" class="err">refused: ${r.refused}</td></tr>`; continue; }
+    h += `<tr><td>${r.horizon}</td><td>${r.median_pct>0?'+':''}${r.median_pct}%</td>`
+      +  `<td>[${r.p10_pct}%, ${r.p90_pct}%]</td><td>[${r.p02_pct}%, ${r.p98_pct}%]</td>`
+      +  `<td>${(r.p_up*100).toFixed(0)}%</td><td>${r.direction_confidence}</td>`
+      +  `<td>${r.magnitude_confidence}</td><td>${r.basis} (${r.samples})</td></tr>`;
+  }
+  $('evTable').innerHTML = h;
+  const lc = d.live_context || {};
+  $('evLive').innerHTML = lc.bullets
+    ? '<b>Live context:</b><br>' + lc.bullets.map(b=>'· '+esc(b)).join('<br>')
+      + (lc.event_risk ? `<br><b class="note">Event risk:</b> ${esc(lc.event_risk)}` : '')
+    : '<span class="sub">No cached live news for this ticker.</span>';
+}
+
+async function run(withSynthesis){
+  const sym = $('sym').value.trim().toUpperCase();
+  if (!sym) return;
+  $('go').disabled = $('ev').disabled = true;
+  $('msg').innerHTML = withSynthesis ? 'Running engine + AI…' : 'Running engine…';
+  try {
+    if (!withSynthesis){
+      const r = await fetch('/api/evidence?sym='+encodeURIComponent(sym));
+      const d = await r.json();
+      if (!r.ok){ $('msg').innerHTML = '<span class="err">'+esc(d.error)+'</span>'; return; }
+      evidenceBlock(d); $('synthCard').style.display='none';
+      $('msg').innerHTML = '<span class="note">Evidence ready. Model not consulted.</span>';
+      return;
+    }
+    const r = await fetch('/api/synthesis', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({symbol: sym, question: $('question').value.trim() || null})});
+    const d = await r.json();
+    if (!r.ok){ $('msg').innerHTML = '<span class="err">'+esc(d.error)+'</span>'; if(d.evidence) evidenceBlock(d.evidence); return; }
+    evidenceBlock(d.evidence);
+    if (d.synthesis){
+      $('synthCard').style.display='block';
+      $('synthModel').textContent = d.model;
+      $('synthText').textContent = d.synthesis;
+      $('msg').innerHTML = `<span class="note">Synthesis by ${esc(d.model)} on knowledge v${esc(d.knowledge_version)} `
+        + `(principles ${(d.principles_sha256||'').slice(0,12)}…).</span>`;
+    } else {
+      $('synthCard').style.display='none';
+      $('msg').innerHTML = '<span class="note">'+esc(d.note||'')+'</span>';
+    }
+  } catch(e){ $('msg').innerHTML = '<span class="err">'+esc(String(e))+'</span>'; }
+  finally { $('go').disabled = $('ev').disabled = false; }
+}
+
+$('go').onclick = () => run(true);
+$('ev').onclick = () => run(false);
+$('save').onclick = async () => {
+  const r = await fetch('/api/status'); // ensure server alive
+  await fetch('/api/model', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({base_url: $('baseUrl').value.trim(), model: $('model').value.trim(), api_key: $('apiKey').value.trim()})});
+  refreshStatus();
+  $('msg').innerHTML = '<span class="note">Model settings saved locally (config.json).</span>';
+};
+refreshStatus();
+</script>
+</body>
+</html>

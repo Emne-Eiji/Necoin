@@ -1,0 +1,149 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/prompt_spec",
+ "title": "prompt_spec",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "prompt_spec"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto",
+    "shared"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "M0"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "prompt_id": {
+   "type": "string",
+   "pattern": "^[A-Z][0-9]$"
+  },
+  "name": {
+   "type": "string",
+   "minLength": 3
+  },
+  "layer": {
+   "enum": [
+    "meta",
+    "runtime_shared",
+    "stage",
+    "cross_cutting",
+    "overlay"
+   ]
+  },
+  "identity": {
+   "type": "string",
+   "minLength": 10
+  },
+  "context": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "task": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "process": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "output_schema_ref": {
+   "type": "string"
+  },
+  "gate_ids": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "failure_modes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "tools": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "token_budget": {
+   "type": "integer",
+   "minimum": 100
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "prompt_id",
+  "name",
+  "layer",
+  "identity",
+  "context",
+  "task",
+  "process",
+  "output_schema_ref",
+  "gate_ids",
+  "failure_modes",
+  "tools",
+  "token_budget"
+ ],
+ "unevaluatedProperties": false
+}

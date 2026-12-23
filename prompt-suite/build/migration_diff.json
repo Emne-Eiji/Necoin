@@ -1,0 +1,127 @@
+{
+ "artifact_id": "MD-1",
+ "artifact_type": "migration_diff",
+ "domain": "shared",
+ "run_id": "build",
+ "produced_by": "M4",
+ "created_at": "2026-01-01T00:00:00Z",
+ "as_of": "2026-01-01T00:00:00Z",
+ "inputs": [],
+ "entries": [
+  {
+   "category": "market_calendar",
+   "traditional": [
+    "TRAD-CAL-01"
+   ],
+   "crypto": [
+    "CRYPTO-CAL-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "pit_data",
+   "traditional": [
+    "TRAD-PIT-01"
+   ],
+   "crypto": [
+    "CRYPTO-PIT-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "survivorship",
+   "traditional": [
+    "TRAD-SURV-01"
+   ],
+   "crypto": [
+    "CRYPTO-SURV-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "discrete_events",
+   "traditional": [
+    "TRAD-EVT-01"
+   ],
+   "crypto": [
+    "CRYPTO-EVT-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "timestamps",
+   "traditional": [
+    "TRAD-TS-01"
+   ],
+   "crypto": [
+    "CRYPTO-TS-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "execution_costs",
+   "traditional": [
+    "TRAD-COST-01"
+   ],
+   "crypto": [
+    "CRYPTO-COST-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "venue_data_quality",
+   "traditional": [
+    "TRAD-VENUE-01"
+   ],
+   "crypto": [
+    "CRYPTO-VENUE-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "leverage_financing",
+   "traditional": [
+    "TRAD-LEV-01"
+   ],
+   "crypto": [
+    "CRYPTO-LEV-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "regulatory_compliance",
+   "traditional": [
+    "TRAD-REG-01"
+   ],
+   "crypto": [
+    "CRYPTO-REG-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  },
+  {
+   "category": "regime_definitions",
+   "traditional": [
+    "TRAD-REGIME-01"
+   ],
+   "crypto": [
+    "CRYPTO-REGIME-01"
+   ],
+   "differs": true,
+   "summary": "1 traditional vs 1 crypto constraint(s)"
+  }
+ ],
+ "summary": {
+  "total_categories": 10,
+  "uncovered_count": 0,
+  "shared_prompt_violations": 0
+ }
+}

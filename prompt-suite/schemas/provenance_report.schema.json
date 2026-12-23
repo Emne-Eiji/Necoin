@@ -1,0 +1,137 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/provenance_report",
+ "title": "provenance_report",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "provenance_report"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "C4"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "scope": {
+   "enum": [
+    "study",
+    "kmh",
+    "results"
+   ]
+  },
+  "checked": {
+   "type": "object",
+   "properties": {
+    "n_checked": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "n_verified": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "n_mismatch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "n_unresolvable": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "n_checked",
+    "n_verified",
+    "n_mismatch",
+    "n_unresolvable"
+   ],
+   "additionalProperties": false
+  },
+  "findings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "ref": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "verified",
+       "mismatch",
+       "unresolvable"
+      ]
+     },
+     "detail": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ref",
+     "status",
+     "detail"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "lineage_ok": {
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "scope",
+  "checked",
+  "findings",
+  "lineage_ok"
+ ],
+ "unevaluatedProperties": false
+}

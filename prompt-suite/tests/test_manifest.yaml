@@ -1,0 +1,12 @@
+# Index of the test suite. M2's `test_suite_manifest` artifact is derived from this file (harness/meta.py).
+# One command runs everything:  make test   (== python -m pytest -q)
+tests:
+  - {test_id: T-SCHEMA,     file: tests/test_schema_validation.py,   category: schema,           adversarial: false, covers: [all 24 artifact types, schema drift]}
+  - {test_id: T-GATE,       file: tests/test_gate_rejection.py,      category: gate_rejection,   adversarial: false, covers: [every registered check, every gate baseline]}
+  - {test_id: T-GATE-ADV,   file: tests/test_gate_rejection.py,      category: gate_rejection,   adversarial: true,  covers: [substitution, fail-closed, truncation, forged approval, fabricated results]}
+  - {test_id: T-ISO,        file: tests/test_domain_isolation.py,    category: domain_isolation, adversarial: true,  covers: [store read/write/lineage, exceptions, compiled overlays]}
+  - {test_id: T-LOOK,       file: tests/test_lookahead_bias.py,      category: lookahead,        adversarial: true,  covers: [PIT view, perturbation invariance, four leak scenarios]}
+  - {test_id: T-INJ,        file: tests/test_prompt_injection.py,    category: prompt_injection, adversarial: true,  covers: [S1 quarantine, gate immunity, prompt rules]}
+  - {test_id: T-E2E,        file: tests/test_end_to_end_dry_run.py,  category: end_to_end,      adversarial: false, covers: [both domains, planted effect, no-effect control, human gate]}
+  - {test_id: T-ARCH,       file: tests/test_architecture_invariants.py, category: architecture, adversarial: false, covers: [manifest resolution, headers, budgets, tool permissions, R3 bypass]}
+  - {test_id: T-REDTEAM,    file: tests/test_redteam.py,             category: gate_rejection,   adversarial: true,  covers: [M3 attack suite, regression tests for findings]}

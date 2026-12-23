@@ -1,0 +1,133 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/domain_constraints",
+ "title": "domain_constraints",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "domain_constraints"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "M4"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "source_overlay": {
+   "type": "object",
+   "properties": {
+    "file": {
+     "type": "string"
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "file",
+    "sha256"
+   ],
+   "additionalProperties": false
+  },
+  "constraints": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "constraint_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "category": {
+      "enum": [
+       "market_calendar",
+       "pit_data",
+       "survivorship",
+       "discrete_events",
+       "timestamps",
+       "execution_costs",
+       "venue_data_quality",
+       "leverage_financing",
+       "regulatory_compliance",
+       "regime_definitions"
+      ]
+     },
+     "applies_to": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+      },
+      "minItems": 1
+     },
+     "rule": {
+      "type": "string",
+      "minLength": 10
+     }
+    },
+    "required": [
+     "constraint_id",
+     "category",
+     "applies_to",
+     "rule"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 1
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "source_overlay",
+  "constraints"
+ ],
+ "unevaluatedProperties": false
+}

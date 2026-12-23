@@ -1,0 +1,384 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/experiment_manifest",
+ "title": "experiment_manifest",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "experiment_manifest"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "S4"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "hypothesis_sha256": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "frozen_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "datasets": {
+   "type": "object",
+   "properties": {
+    "dataset_ids": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "minItems": 1
+    },
+    "data_cutoff": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+    },
+    "pit_policy": {
+     "const": "known_at<=as_of"
+    }
+   },
+   "required": [
+    "dataset_ids",
+    "data_cutoff",
+    "pit_policy"
+   ],
+   "additionalProperties": false
+  },
+  "features": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "dataset_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "window_start_offset_s": {
+      "type": "integer"
+     },
+     "window_end_offset_s": {
+      "type": "integer"
+     },
+     "lag_s": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "name",
+     "dataset_id",
+     "window_start_offset_s",
+     "window_end_offset_s",
+     "lag_s"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 1
+  },
+  "execution": {
+   "type": "object",
+   "properties": {
+    "fill_offset_s": {
+     "type": "integer"
+    },
+    "order_type": {
+     "enum": [
+      "market",
+      "limit",
+      "twap"
+     ]
+    },
+    "holding_period_s": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "fill_offset_s",
+    "order_type",
+    "holding_period_s"
+   ],
+   "additionalProperties": false
+  },
+  "splits": {
+   "type": "object",
+   "properties": {
+    "train": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      },
+      "end": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      }
+     },
+     "required": [
+      "start",
+      "end"
+     ],
+     "additionalProperties": false
+    },
+    "validation": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      },
+      "end": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      }
+     },
+     "required": [
+      "start",
+      "end"
+     ],
+     "additionalProperties": false
+    },
+    "oos": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      },
+      "end": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      }
+     },
+     "required": [
+      "start",
+      "end"
+     ],
+     "additionalProperties": false
+    },
+    "paper": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      },
+      "end": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      }
+     },
+     "required": [
+      "start",
+      "end"
+     ],
+     "additionalProperties": false
+    },
+    "fit_window": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      },
+      "end": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+      }
+     },
+     "required": [
+      "start",
+      "end"
+     ],
+     "additionalProperties": false
+    },
+    "embargo_days": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "train",
+    "oos",
+    "paper",
+    "fit_window",
+    "embargo_days"
+   ],
+   "additionalProperties": false
+  },
+  "cost_model": {
+   "type": "object",
+   "properties": {
+    "fee_bps": {
+     "type": "number",
+     "minimum": 0
+    },
+    "slippage_bps": {
+     "type": "number",
+     "minimum": 0
+    },
+    "financing_bps": {
+     "type": "number",
+     "minimum": 0
+    },
+    "basis": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "fee_bps",
+    "slippage_bps",
+    "financing_bps",
+    "basis"
+   ],
+   "additionalProperties": false
+  },
+  "multiple_testing": {
+   "type": "object",
+   "properties": {
+    "n_trials": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "correction": {
+     "enum": [
+      "none",
+      "bonferroni",
+      "holm",
+      "bh_fdr",
+      "deflated_sharpe"
+     ]
+    },
+    "alpha": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "n_trials",
+    "correction",
+    "alpha"
+   ],
+   "additionalProperties": false
+  },
+  "regimes_ref": {
+   "type": "object",
+   "properties": {
+    "artifact_id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "artifact_id",
+    "sha256"
+   ],
+   "additionalProperties": false
+  },
+  "universe": {
+   "type": "object",
+   "properties": {
+    "construction": {
+     "const": "point_in_time"
+    },
+    "instruments_sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "construction",
+    "instruments_sha256"
+   ],
+   "additionalProperties": false
+  },
+  "code_sha256": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "env_sha256": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "random_seed": {
+   "type": "integer"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "hypothesis_sha256",
+  "frozen_at",
+  "datasets",
+  "features",
+  "execution",
+  "splits",
+  "cost_model",
+  "multiple_testing",
+  "regimes_ref",
+  "universe",
+  "code_sha256",
+  "env_sha256",
+  "random_seed"
+ ],
+ "unevaluatedProperties": false
+}

@@ -1,0 +1,207 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/falsification_report",
+ "title": "falsification_report",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "falsification_report"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "C1"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "phase": {
+   "enum": [
+    "pre_test",
+    "post_test"
+   ]
+  },
+  "verdict": {
+   "enum": [
+    "falsifiable",
+    "unfalsifiable",
+    "survived",
+    "falsified",
+    "inconclusive"
+   ]
+  },
+  "access": {
+   "type": "object",
+   "properties": {
+    "read_artifacts": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "artifact_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+       },
+       "sha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       }
+      },
+      "required": [
+       "artifact_id",
+       "sha256"
+      ],
+      "additionalProperties": false
+     },
+     "minItems": 1
+    },
+    "read_at": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+    }
+   },
+   "required": [
+    "read_artifacts",
+    "read_at"
+   ],
+   "additionalProperties": false
+  },
+  "criteria_review": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "criterion_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "testable": {
+      "type": "boolean"
+     },
+     "issue": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "criterion_id",
+     "testable",
+     "issue"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "attempts": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "attempt_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "method": {
+      "enum": [
+       "placebo_shuffle",
+       "time_shift",
+       "parameter_perturbation",
+       "cost_stress",
+       "subsample_stability",
+       "alternative_explanation",
+       "data_snooping_test"
+      ]
+     },
+     "description": {
+      "type": "string"
+     },
+     "executed": {
+      "type": "boolean"
+     },
+     "outcome": {
+      "enum": [
+       "survived",
+       "falsified",
+       "inconclusive",
+       "not_run"
+      ]
+     },
+     "evidence": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "number"
+      }
+     }
+    },
+    "required": [
+     "attempt_id",
+     "method",
+     "description",
+     "executed",
+     "outcome",
+     "evidence"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "unfalsifiable_reasons": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "phase",
+  "verdict",
+  "access",
+  "criteria_review",
+  "attempts",
+  "unfalsifiable_reasons"
+ ],
+ "unevaluatedProperties": false
+}

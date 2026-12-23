@@ -1,0 +1,115 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/compiled_prompt",
+ "title": "compiled_prompt",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "compiled_prompt"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto",
+    "shared"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "M1"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "prompt_id": {
+   "type": "string",
+   "pattern": "^[A-Z][0-9]$"
+  },
+  "text_sha256": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "token_estimate": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "token_budget": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "sections_present": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "overlay_applied": {
+   "oneOf": [
+    {
+     "enum": [
+      "traditional",
+      "crypto"
+     ]
+    },
+    {
+     "type": "null"
+    }
+   ]
+  },
+  "estimator": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "prompt_id",
+  "text_sha256",
+  "token_estimate",
+  "token_budget",
+  "sections_present",
+  "overlay_applied",
+  "estimator"
+ ],
+ "unevaluatedProperties": false
+}

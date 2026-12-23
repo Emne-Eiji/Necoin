@@ -1,0 +1,113 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/kb_receipt",
+ "title": "kb_receipt",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "kb_receipt"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "R1"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "mode": {
+   "enum": [
+    "materials",
+    "study"
+   ]
+  },
+  "kb_namespace": {
+   "type": "string",
+   "pattern": "^(traditional|crypto)/[a-z0-9_/-]+$"
+  },
+  "source_ids": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+   },
+   "minItems": 1
+  },
+  "chunk_count": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "claim_count": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "edge_count": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "index_sha256": {
+   "type": "string",
+   "pattern": "^[a-f0-9]{64}$"
+  },
+  "quarantine_cleared": {
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "mode",
+  "kb_namespace",
+  "source_ids",
+  "chunk_count",
+  "claim_count",
+  "edge_count",
+  "index_sha256",
+  "quarantine_cleared"
+ ],
+ "unevaluatedProperties": false
+}

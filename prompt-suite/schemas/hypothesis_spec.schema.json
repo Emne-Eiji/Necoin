@@ -1,0 +1,184 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/hypothesis_spec",
+ "title": "hypothesis_spec",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "hypothesis_spec"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "S3"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "m_ids": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+   },
+   "minItems": 1
+  },
+  "statement": {
+   "type": "string",
+   "minLength": 20
+  },
+  "null_hypothesis": {
+   "type": "string",
+   "minLength": 10
+  },
+  "pre_registered_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "falsification_criteria": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "criterion_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "metric": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+     },
+     "operator": {
+      "enum": [
+       ">",
+       ">=",
+       "<",
+       "<=",
+       "==",
+       "!="
+      ]
+     },
+     "threshold": {
+      "type": "number"
+     },
+     "split": {
+      "type": "string",
+      "pattern": "^(all|train|validation|oos|paper|regime:[a-z0-9_]+)$"
+     }
+    },
+    "required": [
+     "criterion_id",
+     "metric",
+     "operator",
+     "threshold",
+     "split"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 2
+  },
+  "expected_effect": {
+   "type": "object",
+   "properties": {
+    "metric": {
+     "type": "string",
+     "pattern": "^[a-z0-9_]+$"
+    },
+    "sign": {
+     "enum": [
+      "positive",
+      "negative"
+     ]
+    },
+    "magnitude": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "metric",
+    "sign",
+    "magnitude"
+   ],
+   "additionalProperties": false
+  },
+  "scope": {
+   "type": "object",
+   "properties": {
+    "universe": {
+     "type": "string",
+     "minLength": 3
+    },
+    "horizon_s": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "universe",
+    "horizon_s"
+   ],
+   "additionalProperties": false
+  },
+  "max_trials": {
+   "type": "integer",
+   "minimum": 1
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "m_ids",
+  "statement",
+  "null_hypothesis",
+  "pre_registered_at",
+  "falsification_criteria",
+  "expected_effect",
+  "scope",
+  "max_trials"
+ ],
+ "unevaluatedProperties": false
+}

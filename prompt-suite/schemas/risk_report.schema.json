@@ -1,0 +1,142 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/risk_report",
+ "title": "risk_report",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "risk_report"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "C2"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "verdict": {
+   "enum": [
+    "clear",
+    "conditions",
+    "block"
+   ]
+  },
+  "flags": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "flag_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "severity": {
+      "enum": [
+       "info",
+       "warn",
+       "block"
+      ]
+     },
+     "category": {
+      "type": "string"
+     },
+     "detail": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "flag_id",
+     "severity",
+     "category",
+     "detail"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "capacity_estimate": {
+   "type": "object",
+   "properties": {
+    "max_notional": {
+     "type": "number",
+     "minimum": 0
+    },
+    "basis": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "max_notional",
+    "basis"
+   ],
+   "additionalProperties": false
+  },
+  "limits_checked": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "minItems": 1
+  },
+  "compliance_notes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "verdict",
+  "flags",
+  "capacity_estimate",
+  "limits_checked",
+  "compliance_notes"
+ ],
+ "unevaluatedProperties": false
+}

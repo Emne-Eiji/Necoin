@@ -1,0 +1,148 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/integrity_report",
+ "title": "integrity_report",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "integrity_report"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "R2"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "stage": {
+   "enum": [
+    "pre_run",
+    "post_run"
+   ]
+  },
+  "checks": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "check_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "category": {
+      "enum": [
+       "point_in_time",
+       "survivorship",
+       "lookahead",
+       "leakage",
+       "corporate_actions",
+       "timestamp_alignment"
+      ]
+     },
+     "status": {
+      "enum": [
+       "pass",
+       "fail"
+      ]
+     },
+     "method": {
+      "type": "string",
+      "minLength": 3
+     },
+     "evidence": {
+      "type": "string",
+      "minLength": 1
+     },
+     "details": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "check_id",
+     "category",
+     "status",
+     "method",
+     "evidence",
+     "details"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 6
+  },
+  "perturbation_test": {
+   "type": "object",
+   "properties": {
+    "sampled_decision_points": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "signals_changed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "passed": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "sampled_decision_points",
+    "signals_changed",
+    "passed"
+   ],
+   "additionalProperties": false
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "stage",
+  "checks",
+  "perturbation_test"
+ ],
+ "unevaluatedProperties": false
+}

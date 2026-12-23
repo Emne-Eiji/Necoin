@@ -1,0 +1,124 @@
+{
+ "artifact_id": "DC-crypto",
+ "artifact_type": "domain_constraints",
+ "domain": "crypto",
+ "run_id": "build",
+ "produced_by": "M4",
+ "created_at": "2026-01-01T00:00:00Z",
+ "as_of": "2026-01-01T00:00:00Z",
+ "inputs": [],
+ "source_overlay": {
+  "file": "runtime/overlays/D2_crypto_markets.md",
+  "sha256": "f44341d55bd1406d21be59592e01a6d3f9f517fb1a46cdbbe9512b3d10ef0036"
+ },
+ "constraints": [
+  {
+   "constraint_id": "CRYPTO-CAL-01",
+   "category": "market_calendar",
+   "applies_to": [
+    "S4",
+    "R2",
+    "C3"
+   ],
+   "rule": "Markets trade continuously. Define the day boundary (UTC) in the manifest; there are no closed-session gaps to exclude. Funding, settlement and rebalancing intervals follow each venue's own schedule and must be stated per venue."
+  },
+  {
+   "constraint_id": "CRYPTO-PIT-01",
+   "category": "pit_data",
+   "applies_to": [
+    "S1",
+    "S2",
+    "S3",
+    "R1",
+    "R2",
+    "C4"
+   ],
+   "rule": "On-chain data are usable only at block time plus the confirmations needed to survive reorganisation; use finalised heights, never the latest unconfirmed state. Provider metrics and labels are backfilled, so record retrieval time and use only vintage-stamped values as decision-time features."
+  },
+  {
+   "constraint_id": "CRYPTO-SURV-01",
+   "category": "survivorship",
+   "applies_to": [
+    "S4",
+    "R2",
+    "C1"
+   ],
+   "rule": "Include delisted, abandoned, exploited and migrated assets and defunct venues as of each decision date. Reconstruct listings from historical snapshots, never from today's top-N ranking. An asset that went to zero contributes its loss."
+  },
+  {
+   "constraint_id": "CRYPTO-EVT-01",
+   "category": "discrete_events",
+   "applies_to": [
+    "S3",
+    "S4",
+    "R2",
+    "C3"
+   ],
+   "rule": "Treat supply and protocol events as block-stamped discrete events: hard forks and chain splits, airdrops, token unlocks and emission changes, redenominations and migrations, exploit or bridge incidents, and scheduled issuance changes. Adjust returns and holdings consistently around them."
+  },
+  {
+   "constraint_id": "CRYPTO-TS-01",
+   "category": "timestamps",
+   "applies_to": [
+    "S1",
+    "S2",
+    "R1",
+    "R2"
+   ],
+   "rule": "Align exchange, block and index timestamps in UTC and allow for clock skew and block-time variance. Index, mark and last-trade prices differ: state which one drives signals and which one fills."
+  },
+  {
+   "constraint_id": "CRYPTO-COST-01",
+   "category": "execution_costs",
+   "applies_to": [
+    "S4",
+    "C1",
+    "C2"
+   ],
+   "rule": "Model maker and taker fees by venue tier, spread and depth-based slippage from order-book snapshots, network fees and front-running exposure on decentralised venues, and transfer costs and delays between venues. A zero-cost result is invalid."
+  },
+  {
+   "constraint_id": "CRYPTO-VENUE-01",
+   "category": "venue_data_quality",
+   "applies_to": [
+    "S1",
+    "R2",
+    "R3",
+    "C2",
+    "C4"
+   ],
+   "rule": "Treat venue data as unreliable by default: test for wash trading and inflated volume, outages and maintenance gaps, API revisions, stablecoin depegs and symbol remapping. Require cross-venue checks; pin venue, endpoint and version."
+  },
+  {
+   "constraint_id": "CRYPTO-LEV-01",
+   "category": "leverage_financing",
+   "applies_to": [
+    "S4",
+    "S5",
+    "C2"
+   ],
+   "rule": "Perpetual and margin positions carry funding payments, liquidation and auto-deleveraging risk under the venue's margin mode. Apply funding at actual intervals, test liquidation on stressed price paths, and treat counterparty and custody risk as a modelled haircut or a hard limit."
+  },
+  {
+   "constraint_id": "CRYPTO-REG-01",
+   "category": "regulatory_compliance",
+   "applies_to": [
+    "R0",
+    "S5",
+    "C2"
+   ],
+   "rule": "Check jurisdiction-specific rules on asset classification, licensing, sanctions screening of addresses and venues, tax reporting, market abuse and anti-money-laundering duties. Unresolved questions go to human legal review, never assumed permitted."
+  },
+  {
+   "constraint_id": "CRYPTO-REGIME-01",
+   "category": "regime_definitions",
+   "applies_to": [
+    "S3",
+    "S5",
+    "C1",
+    "C3"
+   ],
+   "rule": "Define regimes from outcome-independent state variables (volatility, funding or basis level, liquidity or stablecoin-flow state, protocol-cycle indicators) with thresholds fixed on the training window before freeze. Treat structural breaks such as venue collapses as separately documented periods."
+  }
+ ]
+}

@@ -1,0 +1,222 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "kmh://schemas/material_manifest",
+ "title": "material_manifest",
+ "type": "object",
+ "properties": {
+  "artifact_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "artifact_type": {
+   "const": "material_manifest"
+  },
+  "domain": {
+   "enum": [
+    "traditional",
+    "crypto"
+   ]
+  },
+  "run_id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+  },
+  "produced_by": {
+   "const": "S1"
+  },
+  "created_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "as_of": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+  },
+  "inputs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "materials": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "material_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@/-]{2,120}$"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1
+     },
+     "uri": {
+      "type": "string",
+      "minLength": 3
+     },
+     "kind": {
+      "enum": [
+       "paper",
+       "regulatory_filing",
+       "dataset",
+       "news",
+       "code",
+       "other"
+      ]
+     },
+     "published_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+     },
+     "pit_known_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+     },
+     "retrieved_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+     },
+     "content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "license": {
+      "type": "string",
+      "minLength": 1
+     },
+     "credibility_tier": {
+      "enum": [
+       "primary",
+       "secondary",
+       "tertiary",
+       "unverified"
+      ]
+     },
+     "injection_status": {
+      "enum": [
+       "clean",
+       "flagged",
+       "quarantined"
+      ]
+     },
+     "relevance": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "notes": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "material_id",
+     "title",
+     "uri",
+     "kind",
+     "published_at",
+     "pit_known_at",
+     "retrieved_at",
+     "content_sha256",
+     "license",
+     "credibility_tier",
+     "injection_status",
+     "relevance",
+     "notes"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 1
+  },
+  "quarantine_log": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "uri": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "required": [
+     "uri",
+     "reason",
+     "content_sha256"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "search_log": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "run_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$"
+     },
+     "n_results": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "query",
+     "tool",
+     "run_at",
+     "n_results"
+    ],
+    "additionalProperties": false
+   },
+   "minItems": 1
+  },
+  "coverage_gaps": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "artifact_id",
+  "artifact_type",
+  "domain",
+  "run_id",
+  "produced_by",
+  "created_at",
+  "as_of",
+  "inputs",
+  "materials",
+  "quarantine_log",
+  "search_log",
+  "coverage_gaps"
+ ],
+ "unevaluatedProperties": false
+}
