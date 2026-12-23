@@ -182,10 +182,16 @@ serialized floats are finite. No live model was integrated.
 ## I. Git and publication
 
 - Local branch: `phase1/advisor-integrity` from `02df035`
-- Commit: recorded below after creation
-- Remote branch: `phase1/advisor-integrity` pushed to origin (no force)
-- Protected refs verified unchanged: `main`/`baseline/local-project` at
-  `02df035…`, `review/necoin-audit-roadmap` at `c0b0826…`
+- Commit: `8460b2d7058f43de0cf33670f690b3928af6939c`
+  ("feat(market-advisor): Phase 1 advisor integrity foundations",
+  16 files, +2,220/−14)
+- Remote branch: `origin/phase1/advisor-integrity` at the same hash
+  (pushed without force; no PR created)
+- Protected refs verified unchanged after push:
+  `baseline/local-project` at `02df035f802909b09f6eb9fd8f13e00e77c659d1`,
+  `review/necoin-audit-roadmap` at `c0b08266fd07c527433e02a12f75f6898a658a3b`
+- Phase 0 governance files and the original audit manifest remain untracked
+  and untouched
 
 ## J. Remaining risks
 
