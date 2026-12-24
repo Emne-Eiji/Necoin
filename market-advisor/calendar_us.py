@@ -44,7 +44,14 @@ def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
 
 
 def _observed(d: dt.date) -> dt.date:
-    """NYSE rule: Saturday holiday -> Friday; Sunday -> Monday."""
+    """NYSE observed-holiday rule: Saturday holiday -> preceding Friday
+    closed; Sunday holiday -> following Monday closed.
+
+    Verified against data: NYSE closed Fri 2021-12-24 (Saturday Christmas)
+    and Fri 2015-07-03 (Saturday July 4 observed), both absent from Yahoo
+    AAPL/MSFT series. Juneteenth 2026-06-19 falls on a Friday and needs no
+    shift (NYSE closed that day; absent from data).
+    """
     if d.weekday() == 5:
         return d - dt.timedelta(days=1)
     if d.weekday() == 6:
@@ -69,7 +76,44 @@ def market_holidays(year: int) -> list[dt.date]:
     ]
     if _nth_weekday(year, 11, 3, 4) == dt.date(year, 11, 26):
         hs.append(dt.date(year, 11, 27))   # day after Thanksgiving when Nov 26
+    # Good Friday (Friday before Easter Sunday). NYSE closes Good Friday even
+    # though it is not a federal holiday. Phase 2 addition: discovered via
+    # walk-forward unscorable records where the stale calendar counted
+    # Good Friday sessions absent from Yahoo data (e.g. 2013-03-29,
+    # 2025-04-18). Easter is computed with the Anonymous Gregorian
+    # algorithm (Meeus/Jones/Butcher); verified against NYSE closure lists
+    # for 2012-2026.
+    hs.append(_good_friday(year))
+    # Juneteenth (June 19). A federal holiday since 2021-06-17; NYSE began
+    # observing it as a full-day closure in 2022 (first: Monday 2022-06-20).
+    # Phase 2 addition: 2022-06-20 was counted as a session by the stale
+    # calendar and showed up as an unscorable target mismatch.
+    if year >= 2022:
+        hs.append(_observed(dt.date(year, 6, 19)))
     return hs
+
+
+def _easter(year: int) -> dt.date:
+    """Easter Sunday, Anonymous Gregorian algorithm."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l_ = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_) // 451
+    month = (h + l_ - 7 * m + 114) // 31
+    day = ((h + l_ - 7 * m + 114) % 31) + 1
+    return dt.date(year, month, day)
+
+
+def _good_friday(year: int) -> dt.date:
+    return _easter(year) - dt.timedelta(days=2)
 
 
 # Extraordinary closures that no fixed rule encodes, each with provenance.
@@ -80,6 +124,11 @@ EXTRA_CLOSURES = {
                            "2012-10-26; markets closed Tue 2012-10-30)",
     dt.date(2001, 9, 11): "NYSE closed: September 11 attacks",
     dt.date(2001, 9, 12): "NYSE closed: September 11 attacks",
+    # NYSE national day of mourning closures (exchange-issued notices):
+    dt.date(2018, 12, 5): "NYSE closed: National Day of Mourning for President "
+                          "George H. W. Bush (NYSE notice 2018-12-05)",
+    dt.date(2025, 1, 9): "NYSE closed: National Day of Mourning for President "
+                         "Jimmy Carter (NYSE notice 2025-01-09)",
 }
 
 

@@ -31,6 +31,7 @@ def test_july4_observed():
 def test_christmas_weekend_shift():
     cal = calendar_us.calendar_for()
     # 2021-12-25 is a Saturday -> observed Friday 2021-12-24 closed
+    # (NYSE practice; confirmed by 2021-12-24 absent from Yahoo data)
     is_sess, reason = cal.classify(dt.date(2021, 12, 24))
     assert not is_sess
     assert reason == "exchange_holiday"
@@ -157,3 +158,67 @@ def test_multi_day_closure_not_flagged():
     assert "2020-11-26" not in missing
     assert "2020-11-27" not in missing
     assert rep["clean"] is True
+
+
+# ---------- Phase 2: calendar gap regression (discovered by walk-forward) ----------
+
+def test_good_friday_is_closure():
+    """NYSE closes Good Friday (not a federal holiday). Regression for the
+    Phase 2 discovery that the stale calendar counted Good Fridays as
+    sessions, producing 1,356 unscorable walk-forward records."""
+    cal = calendar_us.calendar_for()
+    # verified NYSE closure dates across the evaluation window
+    good_fridays = [dt.date(2012, 4, 6), dt.date(2013, 3, 29),
+                    dt.date(2014, 4, 18), dt.date(2015, 4, 3),
+                    dt.date(2016, 3, 25), dt.date(2017, 4, 14),
+                    dt.date(2018, 3, 30), dt.date(2019, 4, 19),
+                    dt.date(2020, 4, 10), dt.date(2021, 4, 2),
+                    dt.date(2022, 4, 15), dt.date(2023, 4, 7),
+                    dt.date(2024, 3, 29), dt.date(2025, 4, 18),
+                    dt.date(2026, 4, 3)]
+    for d in good_fridays:
+        is_sess, reason = cal.classify(d)
+        assert not is_sess, f"{d} should be a closure"
+        assert reason == "exchange_holiday", f"{d}: {reason}"
+
+
+def test_easter_algorithm_known_values():
+    """Anonymous Gregorian algorithm against known Easter Sundays."""
+    known = {2012: (4, 8), 2013: (3, 31), 2016: (3, 27),
+             2021: (4, 4), 2024: (3, 31), 2025: (4, 20), 2026: (4, 5)}
+    for y, (m, d) in known.items():
+        e = calendar_us._easter(y)
+        assert (e.month, e.day) == (m, d), f"Easter {y}: {e}"
+
+
+def test_juneteenth_closure_from_2022():
+    """NYSE observes Juneteenth from 2022 (first closure Mon 2022-06-20;
+    2023-06-19 Monday; 2024-06-19 Wednesday)."""
+    cal = calendar_us.calendar_for()
+    assert not cal.is_trading_day(dt.date(2022, 6, 20))
+    assert not cal.is_trading_day(dt.date(2023, 6, 19))
+    assert not cal.is_trading_day(dt.date(2024, 6, 19))
+    assert not cal.is_trading_day(dt.date(2025, 6, 19))  # Thu, not observed-shift
+    # pre-2022 Juneteenth 19 was NOT an NYSE closure:
+    # Fri 2021-06-18 and Fri 2020-06-19 were normal sessions.
+    assert cal.is_trading_day(dt.date(2021, 6, 18))   # Fri, normal session
+    assert cal.is_trading_day(dt.date(2020, 6, 19))   # Fri, pre-2022 session
+    # 2026-06-19 falls on a FRIDAY: direct closure, no observed-shift
+    # (confirmed: 2026-06-19 absent from Yahoo AAPL/MSFT data).
+    assert dt.date(2026, 6, 19).weekday() == 4
+    is_sess, reason = cal.classify(dt.date(2026, 6, 19))
+    assert not is_sess
+    assert reason == "exchange_holiday"
+    # the Saturday after is a weekend non-session regardless
+    assert not cal.is_trading_day(dt.date(2026, 6, 20))
+
+
+def test_national_day_of_mourning_closures():
+    cal = calendar_us.calendar_for()
+    for d in (dt.date(2018, 12, 5), dt.date(2025, 1, 9)):
+        is_sess, reason = cal.classify(d)
+        assert not is_sess
+        assert reason == "extraordinary_closure"
+    # provenance text lives in EXTRA_CLOSURES with the event name
+    assert "Bush" in calendar_us.EXTRA_CLOSURES[dt.date(2018, 12, 5)]
+    assert "Carter" in calendar_us.EXTRA_CLOSURES[dt.date(2025, 1, 9)]
