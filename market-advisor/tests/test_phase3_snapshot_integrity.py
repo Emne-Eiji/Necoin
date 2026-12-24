@@ -80,9 +80,23 @@ def _fetched(**prov_over):
                 "admissibility": {"admissible": True}}}
 
 
+def _market_open_epoch(y, m, d):
+    """Epoch seconds at 09:30 America/New_York on a calendar date.
+
+    R3: Yahoo event timestamps are exchange-LOCAL market instants (verified
+    2026-12-24 against 60/60 live AAPL events: 13:30 UTC in winter /
+    14:30 UTC in summer = 09:30 Eastern). Fixtures must use the same form.
+    """
+    from zoneinfo import ZoneInfo
+    import datetime as _dt
+    local = _dt.datetime(y, m, d, 9, 30, tzinfo=ZoneInfo("America/New_York"))
+    return int(local.timestamp())
+
+
 def _yahoo_payload(**over):
     """Realistic Yahoo v8 chart payload: events are dicts keyed by epoch
-    strings, not lists of records with startDate."""
+    strings, not lists of records with startDate. Timestamps are
+    exchange-local market-open instants (R3 convention)."""
     payload = {
         "chart": {"result": [{
             "meta": {"symbol": "TEST", "instrumentType": "EQUITY",
@@ -96,9 +110,14 @@ def _yahoo_payload(**over):
             },
             "events": {
                 "dividends": {
-                    "1767225600": {"amount": 0.25, "date": 1767225600},
-                    "1704067200": {"amount": 0.24, "date": 1704067200},
+                    str(_market_open_epoch(2025, 12, 31)):
+                        {"amount": 0.25,
+                         "date": _market_open_epoch(2025, 12, 31)},
+                    str(_market_open_epoch(2024, 1, 2)):
+                        {"amount": 0.24,
+                         "date": _market_open_epoch(2024, 1, 2)},
                 },
+                # real anchor: the 2020-08-31 4:1 AAPL split
                 "splits": {
                     "1598880600": {"date": 1598880600, "numerator": 4.0,
                                    "denominator": 1.0, "splitRatio": "4:1"},

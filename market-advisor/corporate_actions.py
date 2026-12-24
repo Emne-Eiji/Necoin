@@ -55,6 +55,18 @@ PRICE_FIELDS_CONSUMED = {"close"}      # single-field discipline: never mix
 DIVIDEND_ADJUSTED_FIELD = "adjclose"   # known, deliberately NOT consumed
 KNOWN_EVENT_CATEGORIES = ("dividends", "splits", "capitalGains")
 
+# Documented event-date convention (R3, verified by live probe 2026-12-24).
+# Yahoo chart event timestamps are exchange-LOCAL market instants
+# (US equities: 09:30 local open = 13:30 UTC winter / 14:30 UTC summer);
+# 60/60 probed AAPL events behave this way and every converted date lands
+# on a real market session. A midnight-UTC calendar marker would be shifted
+# by conversion, so it is detected and left unresolved instead.
+EVENT_DATE_CONVENTION = (
+    "yahoo_event_timestamp_is_exchange_local_market_instant; canonical "
+    "event date is the exchange-local calendar date; verified 2026-12-24 "
+    "against 60/60 live AAPL dividend/split events (13:30/14:30 UTC "
+    "morning instants); midnight-UTC markers are refused as unresolved")
+
 # Categories the chart endpoint accepts in its `events` parameter.
 EVENT_REQUEST_PARAMS = "div,split,capitalGain"
 
@@ -88,15 +100,29 @@ def check_field_discipline(consumed: set, present: set) -> bool:
 
 
 def _normalize_ts(value, exchange_tz: str | None) -> dict:
-    """Normalize one provider event timestamp to a market-session date.
+    """Normalize one provider event timestamp to a canonical calendar date.
+
+    VERIFIED PROVIDER SEMANTICS (probe 2026-12-24, 60/60 AAPL events):
+    Yahoo event timestamps are exchange-LOCAL market instants: 13:30 UTC in
+    winter (09:30 EST = market open) and 14:30 UTC in summer (09:30 EDT).
+    None is midnight UTC. Converting to the exchange timezone recovers the
+    provider's intended calendar date in all 60 cases, and that date always
+    lands on a real market session. The project's daily price dates are
+    extracted with `fromtimestamp(t, utc).date()` (data.fetch_daily); for
+    exchange-local morning timestamps that UTC date equals the Eastern
+    date, so events and prices share one calendar-date representation.
+
+    A timestamp that is NOT an exchange-local morning instant (i.e. it is
+    already a UTC calendar marker, e.g. midnight UTC) would be shifted
+    backwards a day by the conversion. That case is detected and the event
+    is classified UNRESOLVED rather than silently shifted.
 
     Returns a dict with the original value preserved, a normalized ISO date
-    where defensible, and an explicit `resolved` flag. No guessing: an
-    unusable timestamp, a missing/invalid timezone, or a non-numeric value
-    yields resolved=False with a reason.
+    where defensible, and an explicit `resolved` flag.
     """
     out = {"original_timestamp": value, "normalized_date": None,
-           "resolved": False, "reason": None}
+           "resolved": False, "reason": None,
+           "date_convention": EVENT_DATE_CONVENTION}
     if value is None:
         out["reason"] = "event timestamp is null"
         return out
@@ -107,8 +133,9 @@ def _normalize_ts(value, exchange_tz: str | None) -> dict:
         return out
     out["original_timestamp_int"] = ts
     if not exchange_tz:
-        out["reason"] = ("exchange timezone unavailable; cannot assign a "
-                         "market session date without guessing")
+        out["reason"] = ("exchange timezone unavailable; cannot verify the "
+                         "provider's local-instant convention without "
+                         "guessing")
         return out
     try:
         from zoneinfo import ZoneInfo
@@ -117,13 +144,28 @@ def _normalize_ts(value, exchange_tz: str | None) -> dict:
         out["reason"] = f"exchange timezone {exchange_tz!r} unusable: {e}"
         return out
     try:
-        aware = dt.datetime.fromtimestamp(ts, dt.timezone.utc).astimezone(tz)
+        utc_dt = dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+        aware = utc_dt.astimezone(tz)
     except (OverflowError, OSError, ValueError) as e:
         out["reason"] = f"timestamp {ts} out of range: {e}"
+        return out
+    # Convention guard: the verified convention is an exchange-local market
+    # instant (US equities: 09:30 local = 13:30/14:30 UTC). A UTC calendar
+    # marker (midnight UTC) would be shifted a day earlier by conversion;
+    # refuse instead of guessing.
+    if utc_dt.hour == 0 and utc_dt.minute == 0 and utc_dt.second == 0 \
+            and aware.date() != utc_dt.date():
+        out["reason"] = (
+            "timestamp is a midnight-UTC calendar marker, not an "
+            "exchange-local market instant; converting would shift the "
+            "date. Provider convention unverified for this value; leaving "
+            "the event unresolved")
+        out["utc_date_if_read_as_utc"] = utc_dt.date().isoformat()
         return out
     out["normalized_date"] = aware.date().isoformat()
     out["resolved"] = True
     out["exchange_timezone"] = exchange_tz
+    out["utc_equivalent"] = utc_dt.isoformat()
     return out
 
 
@@ -195,6 +237,7 @@ def extract_events(payload: dict, exchange_tz: str | None = None) -> dict:
             ev = {"category": category, "original_record": rec,
                   "normalized_date": norm["normalized_date"],
                   "resolved": norm["resolved"],
+                  "date_convention": EVENT_DATE_CONVENTION,
                   "original_timestamp": norm.get("original_timestamp", ts_key),
                   "timestamp_key": ts_key}
             if norm.get("reason"):
@@ -202,6 +245,11 @@ def extract_events(payload: dict, exchange_tz: str | None = None) -> dict:
             if norm.get("original_timestamp_int") is not None:
                 ev["original_timestamp_int"] = \
                     norm["original_timestamp_int"]
+            if norm.get("utc_equivalent"):
+                ev["utc_equivalent"] = norm["utc_equivalent"]
+            if norm.get("utc_date_if_read_as_utc"):
+                ev["utc_date_if_read_as_utc"] = \
+                    norm["utc_date_if_read_as_utc"]
             if category == "dividends":
                 ev["amount"] = rec.get("amount")
                 ev["currency"] = rec.get("currency")

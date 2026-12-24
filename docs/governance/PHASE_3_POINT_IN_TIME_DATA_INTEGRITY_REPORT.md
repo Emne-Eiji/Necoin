@@ -1,15 +1,53 @@
 # NECOIN Phase 3 — Point-in-Time Data Integrity and Snapshot Capture
-## (Corrective Revision R2, 2026-12-24)
+## (Corrective Revision R3, 2026-12-24)
 
 **Status: COMPLETE locally; publication of this revision pending owner
-authorization at the gate in §12. The R1 revision was published at
-`de0b757c2d3237f19c2fbfe5a627c53ed7c29021`.**
+authorization. The R2 revision was published at
+`3f67954bd675b58b3a5fe527abd0ab6dea912477`. R1 was published at
+`de0b757c2d3237f19c2fbfe5a627c53ed7c29021`. Phase 3 is NOT yet accepted.**
 
-This report supersedes the R1 report body committed at `de0b757` where the
-two disagree. R1 and all prior history are preserved unmodified; R2 adds
-commits on top.
+This report supersedes the R2 report body committed at `3f67954` where the
+two disagree. R1, R2, and all prior history are preserved unmodified; R3
+adds commits on top.
 
 ---
+
+## 0a. R3 findings (what this revision corrects)
+
+1. **Event-date convention was unverified.** The R2 normalizer converted
+   UTC event timestamps into the exchange timezone unconditionally. A live
+   probe (2026-12-24, all 60 AAPL dividend/split events) established the
+   actual convention: Yahoo event timestamps are **exchange-local market
+   instants** — 13:30 UTC in winter (09:30 EST) and 14:30 UTC in summer
+   (09:30 EDT); none is midnight UTC. The conversion is therefore correct
+   for the real convention, but a timestamp that IS a midnight-UTC calendar
+   marker would be shifted backwards a day by it. R3 adds a convention
+   guard: such markers are detected and left **unresolved** (fail closed),
+   never silently shifted. The convention is now an explicit documented
+   constant (`EVENT_DATE_CONVENTION`) carried in every normalized event.
+2. **Schema/manifest pairing was loose.** The verifier accepted any known
+   manifest version for any snapshot version. R3 enforces exact pairings:
+   neco-snapshot-1→store-1, -2→store-2, -3→store-3; all six cross-version
+   combinations are rejected with a precise reason. Properties
+   (replayable, research_context_complete) are derived from the actual
+   payload, never inferred from a mismatched manifest.
+3. **Structural validation was incomplete.** R3 adds: n_rows must be a
+   non-negative integer (bool rejected), equal to the stored rows count;
+   first_date/last_date required and exactly matching the canonical rows;
+   empty row collections rejected (an empty dataset is not a valid market
+   snapshot); nested corporate-action evidence validated field-by-field
+   (required types, event record shape, unknown-category classification);
+   instrument_identity/calendar_identity/return_basis/quality_report shape
+   checks; manifest fields duplicated from the payload must agree.
+4. **Synthetic evidence could masquerade as real.** R2's capture substituted
+   a synthetic default events report when the ingestion produced none,
+   which could yield `research_context_complete: true` from a capture that
+   never saw an events payload. R3 refuses the v3 capture outright in that
+   case: a genuine "absent" report from the provider is real evidence and
+   is accepted; a missing report is not. `research_context_complete` now
+   requires BOTH structurally complete evidence AND a matching
+   `research_context_sha256`: a matching hash over an incomplete object is
+   not proof of complete research context.
 
 ## 0. R2 findings (what the review identified)
 
@@ -123,28 +161,31 @@ reported property in every verification report.
 
 ## 4. Tests and exact results
 
-- `pytest market-advisor/tests -q` → **210 passed** (R1 baseline 176 + 34
-  new R2 tests in `tests/test_phase3_r2_evidence_integrity.py`: evidence
-  round-trip, original records/timestamps/normalized dates preserved,
-  malformed preservation, unknown-category preservation and fail-closed
-  admissibility, allowlist explicitness, missing-vs-empty distinction,
-  research-context hash detection of dividend/split-ratio/unknown-category/
-  timezone alterations, v1/v2 honest classification, backward-compatible v2
-  row loading, and structural validation: missing fields, wrong row types,
-  invalid/duplicate/unsorted dates, zero/negative prices, count
-  inconsistency, incorrect first/last date, corrupt JSON, missing manifest,
-  manifest schema mismatch, and a hostile-input sweep proving the verifier
-  never raises). Two existing R1 tests were updated where R2 intentionally
-  changes behavior (schema version now v3; legacy admissibility wording);
-  no test was weakened, skipped, or deleted.
-- `pytest prompt-suite/tests -q` → 651 passed, exit 0 (baseline unchanged; no prompt-suite file touched by R2).
-- Live supplemental (2026-12-24): AAPL captured as `neco-snapshot-3`
-  (`content_sha256 845f1fd62dd1…`), verify → `ok: true`,
-  `research_context_complete: true`, 60 events preserved (58 dividends +
-  2 splits, `capitalGains` reported absent, no unexpected categories),
-  offline evidence reload confirmed; the earlier v2 snapshot on disk still
-  verifies as `replayable: true, research_context_complete: false` and was
-  not upgraded.
+- `pytest market-advisor/tests -q` → **245 passed** (R2 baseline 210 + 35
+  new R3 tests in `tests/test_phase3_r3_semantics_validation.py`:
+  event-date convention constant, midnight-UTC markers left unresolved for
+  both dividends and splits, winter/summer market-open instants resolving
+  to the correct calendar dates, near-midnight and DST-transition stability,
+  holiday-dated events resolving honestly, convention carried on every
+  event, unresolved events blocking windows, all three valid schema
+  pairings, all six invalid cross-version pairings rejected, mismatched
+  manifests not inventing properties, n_rows bool/negative/mismatch
+  rejection, missing first/last date, empty rows rejected, incomplete
+  evidence not claiming complete research context even with a matching
+  hash, capture refusing a synthetic default report while accepting a real
+  "absent" report, identity/calendar/return-basis/quality shape validation,
+  manifest/payload disagreement detection, and a hostile-input sweep proving
+  the verifier still never raises). Three existing R2 fixture tests were
+  updated to the verified market-open timestamp form (fixture data only;
+  no assertion weakened, skipped, or deleted).
+- `pytest prompt-suite/tests -q` → **651 passed, exit 0** (background run
+  `bg-1798133026634-09bd93`, completed 2026-12-24; baseline unchanged; no
+  prompt-suite file touched by R3).
+- Live supplemental (2026-12-24): the event-date probe confirmed the
+  convention on 60/60 live AAPL events; the project's daily price dates
+  (UTC date of the session timestamp) coincide with the exchange-local
+  event dates for morning market instants, keeping one calendar-date
+  representation.
 
 ## 5. Known remaining limitations
 
@@ -169,20 +210,22 @@ reported property in every verification report.
   (`phase2/prediction-ledger-walk-forward`)
 - `009c6a1` Phase 3 original
 - `de0b757` Phase 3 corrective R1: **PUBLISHED** to origin
-- **R2**: new commit(s) on `phase3/point-in-time-data-integrity` stacked on
-  `de0b757`; publication status: pending owner authorization (§12). Not
-  pushed until separately authorized.
+- `3f67954` Phase 3 corrective R2: **PUBLISHED** to origin
+- **R3**: new commit(s) on `phase3/point-in-time-data-integrity` stacked on
+  `3f67954`; publication status: locally committed, NOT pushed until
+  separately authorized.
 
 ## 7. Confirmations
 
 - No Phase 0/1/2 branch, ledger record, protocol, or result modified.
-- No amended, reset, rebased, or rewritten commits; R1 intact.
+- No amended, reset, rebased, or rewritten commits; R1 and R2 intact.
 - No older snapshot silently upgraded; v1/v2 on disk keep their honest
   classifications.
 - No Phase 4 work: no shadow forecasting, trading, surveillance, LLM
   integration, crypto, new dependencies (stdlib only), scheduler, or
   dashboard changes.
 - No provenance classification upgraded; no total-return switch made.
+- Phase 3 acceptance is NOT claimed; this revision awaits owner review.
 
 ## 8. Phase 4 prerequisites
 

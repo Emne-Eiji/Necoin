@@ -67,6 +67,13 @@ SNAPSHOT_STORE_SCHEMA = "neco-snapshot-store-3"
 SNAPSHOT_STORE_SCHEMA_V2 = "neco-snapshot-store-2"
 SNAPSHOT_STORE_SCHEMA_LEGACY = "neco-snapshot-store-1"
 
+# EXACT snapshot/manifest pairing (R3): no cross-version combinations.
+REQUIRED_PAIRING = {
+    SNAPSHOT_SCHEMA_LEGACY: SNAPSHOT_STORE_SCHEMA_LEGACY,
+    SNAPSHOT_SCHEMA_V2: SNAPSHOT_STORE_SCHEMA_V2,
+    SNAPSHOT_SCHEMA: SNAPSHOT_STORE_SCHEMA,
+}
+
 # Key-context patterns only: a suspicious field NAME followed by a JSON
 # value. Scanning for bare words would false-positive on legitimate prose.
 _SECRET_KEY_PATTERNS = [
@@ -136,6 +143,63 @@ def canonical_rows(rows) -> list[list]:
             raise SnapshotError(f"non-finite row value: {v!r}")
         out.append([d, v])
     return out
+
+
+def is_complete_events_report(rep) -> bool:
+    """Structural completeness test for a normalized CA events report.
+
+    A dict alone is not enough: the report must carry every required field
+    with the right type, and its status must be one the extractor actually
+    produces. Used both at capture time (refuse a synthetic default) and by
+    the verifier (a matching hash of an incomplete object is NOT proof of
+    complete research context).
+    """
+    if not isinstance(rep, dict):
+        return False
+    required = {
+        "events_field_present": bool,
+        "events_field_empty": bool,
+        "categories_requested": list,
+        "categories_absent": list,
+        "events": list,
+        "malformed": list,
+        "status": str,
+    }
+    for k, typ in required.items():
+        v = rep.get(k)
+        if not isinstance(v, typ) or isinstance(v, bool) and typ is not bool:
+            return False
+    if rep["status"] not in ("absent", "empty", "extracted",
+                             "malformed", "partial_malformed"):
+        return False
+    if "exchange_timezone" not in rep:
+        return False
+    # every extracted event must have the documented record shape
+    for ev in rep["events"]:
+        if not isinstance(ev, dict):
+            return False
+        if not isinstance(ev.get("category"), str):
+            return False
+        if not isinstance(ev.get("timestamp_key"), str):
+            return False
+        if "original_record" not in ev or not isinstance(
+                ev["original_record"], dict):
+            return False
+        if not isinstance(ev.get("resolved"), bool):
+            return False
+    # unknown categories must be preserved with raw records
+    unexpected = rep.get("unexpected_categories")
+    if unexpected is not None:
+        if not isinstance(unexpected, dict):
+            return False
+        for cat, entry in unexpected.items():
+            if not isinstance(cat, str) or not isinstance(entry, dict):
+                return False
+            if entry.get("classification") != "unreviewed_unknown":
+                return False
+            if "original_records" not in entry:
+                return False
+    return True
 
 
 def rows_from_canonical(canonical: list) -> list[tuple]:
@@ -290,16 +354,18 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
     ident = instrument_identity(
         None, observed_at=now,
         fetched_identity=fetched.get("exchange_identity"))
-    # the COMPLETE normalized corporate-action report, exactly as produced
-    # by the ingestion/admissibility logic: events with original records,
-    # malformed entries, unreviewed categories with raw records.
-    ca_evidence = ca.get("events_report") or {
-        "events_field_present": False, "events_field_empty": False,
-        "categories_requested": list(corporate_actions.
-                                     UNDERSTOOD_EVENT_CATEGORIES),
-        "categories_absent": [], "events": [], "malformed": [],
-        "status": "absent", "exchange_timezone":
-            ident.get("exchange_timezone")}
+    # R3 policy: the evidence MUST be the actual ingestion-produced report.
+    # A synthetic default would manufacture apparently-complete evidence
+    # from a capture that never saw an events payload, so a missing or
+    # structurally invalid report REFUSES the v3 capture instead.
+    ca_evidence = ca.get("events_report")
+    if not is_complete_events_report(ca_evidence):
+        raise SnapshotError(
+            "refusing v3 capture: no ingestion-produced corporate-action "
+            "events_report was supplied (or its structure is invalid). A "
+            "snapshot must preserve the ACTUAL evidence; it will not be "
+            "faked with a synthetic default. Research context would be "
+            "incomplete.")
 
     envelope = {
         "snapshot_schema": SNAPSHOT_SCHEMA,
@@ -543,12 +609,13 @@ def is_replayable(store_dir: str) -> bool:
 
 
 def is_research_context_complete(store_dir: str) -> bool:
-    """Full research-context replayability (v3 with intact CA evidence).
+    """Full research-context replayability (v3).
 
-    True only for neco-snapshot-3 whose corporate_action_evidence is
-    present, is a dict, and whose research_context_sha256 recomputes from
-    the stored evidence. Older versions never persisted the evidence, so
-    they honestly report False.
+    R3: requires BOTH (1) structurally complete evidence per
+    is_complete_events_report() and (2) a matching research_context_sha256.
+    A matching hash over an incomplete object is NOT proof of complete
+    research context. Older versions never persisted the evidence, so they
+    honestly report False.
     """
     try:
         env = load_envelope(store_dir)
@@ -557,7 +624,7 @@ def is_research_context_complete(store_dir: str) -> bool:
     if env.get("snapshot_schema") != SNAPSHOT_SCHEMA:
         return False
     ev = env.get("corporate_action_evidence")
-    if not isinstance(ev, dict):
+    if not is_complete_events_report(ev):
         return False
     try:
         return research_context_hash(env) == env.get(
@@ -615,6 +682,90 @@ def _validate_rows_structure(env: dict) -> list[str]:
     return problems[:20]  # bounded; first 20 problems suffice
 
 
+def _validate_row_metadata(env: dict) -> list[str]:
+    """R3: validate n_rows / first_date / last_date against the rows."""
+    problems = []
+    n = env.get("n_rows")
+    rows = env.get("rows")
+    if "n_rows" not in env:
+        problems.append("n_rows is missing")
+    elif isinstance(n, bool) or not isinstance(n, int):
+        problems.append(f"n_rows is {type(n).__name__}, expected an integer "
+                        f"(bool is not an integer count)")
+    elif n < 0:
+        problems.append(f"n_rows is negative ({n})")
+    if isinstance(n, int) and not isinstance(n, bool) and \
+            isinstance(rows, list) and n != len(rows):
+        problems.append(f"n_rows ({n}) does not agree with len(rows) "
+                        f"({len(rows)})")
+    if "first_date" not in env:
+        problems.append("first_date is missing")
+    if "last_date" not in env:
+        problems.append("last_date is missing")
+    # an empty dataset cannot accidentally pass as a valid market snapshot
+    if isinstance(rows, list) and not rows:
+        problems.append("rows collection is empty; an empty dataset is not "
+                        "a valid market snapshot")
+    if isinstance(rows, list) and rows:
+        fd = rows[0][0] if isinstance(rows[0], (list, tuple)) \
+            and len(rows[0]) == 2 else None
+        ld = rows[-1][0] if isinstance(rows[-1], (list, tuple)) \
+            and len(rows[-1]) == 2 else None
+        if fd != env.get("first_date"):
+            problems.append(
+                f"first_date {env.get('first_date')!r} does not match the "
+                f"stored rows ({fd!r})")
+        if ld != env.get("last_date"):
+            problems.append(
+                f"last_date {env.get('last_date')!r} does not match the "
+                f"stored rows ({ld!r})")
+    return problems
+
+
+def _validate_metadata(env: dict, man: dict) -> list[str]:
+    """R3: validate instrument/calendar/quality metadata shapes and the
+    manifest's agreement with the payload."""
+    problems = []
+    ident = env.get("instrument_identity")
+    if not isinstance(ident, dict):
+        problems.append(
+            f"instrument_identity is {type(ident).__name__}, expected an "
+            f"object")
+    else:
+        for k in ("symbol", "provider_exchange_code", "currency",
+                  "identity_source", "membership_source"):
+            if k not in ident:
+                problems.append(f"instrument_identity missing field: {k}")
+    cal = env.get("calendar_identity")
+    if not isinstance(cal, dict):
+        problems.append(
+            f"calendar_identity is {type(cal).__name__}, expected an object")
+    elif not isinstance(cal.get("implementation"), str) or \
+            not isinstance(cal.get("version"), str):
+        problems.append(
+            "calendar_identity must carry string implementation and version")
+    rb = env.get("return_basis")
+    if not isinstance(rb, str) or not rb.strip():
+        problems.append("return_basis must be a non-empty declared string")
+    qr = env.get("quality_report")
+    if not isinstance(qr, dict):
+        problems.append(
+            f"quality_report is {type(qr).__name__}, expected an object")
+    # manifest values duplicated from the payload must agree
+    for k in ("symbol", "vintage_classification", "content_sha256",
+              "rows_payload_sha256", "research_context_sha256", "n_rows",
+              "first_date", "last_date"):
+        if k in man and k in env and man[k] != env[k]:
+            problems.append(
+                f"manifest field {k!r} disagrees with the payload "
+                f"({man[k]!r} vs {env[k]!r})")
+    if isinstance(man.get("calendar_identity"), dict) and \
+            isinstance(env.get("calendar_identity"), dict) and \
+            man["calendar_identity"] != env["calendar_identity"]:
+        problems.append("manifest calendar_identity disagrees with payload")
+    return problems[:20]
+
+
 def verify_snapshot(store_dir: str) -> dict:
     """Verify a stored snapshot. NEVER raises on malformed input: returns
     a structured report with ok:false and precise reasons."""
@@ -668,17 +819,14 @@ def verify_snapshot(store_dir: str) -> dict:
     schema = env.get("snapshot_schema")
     if schema not in KNOWN_SCHEMAS:
         structural.append(f"unknown snapshot_schema {schema!r}")
-    expected_store = (SNAPSHOT_STORE_SCHEMA if schema == SNAPSHOT_SCHEMA
-                      else SNAPSHOT_STORE_SCHEMA_V2 if
-                      schema == SNAPSHOT_SCHEMA_V2
-                      else SNAPSHOT_STORE_SCHEMA_LEGACY)
-    if schema in KNOWN_SCHEMAS and \
-            man.get("manifest_schema") not in (
-                expected_store, SNAPSHOT_STORE_SCHEMA,
-                SNAPSHOT_STORE_SCHEMA_V2, SNAPSHOT_STORE_SCHEMA_LEGACY):
-        structural.append(
-            f"manifest_schema {man.get('manifest_schema')!r} does not match "
-            f"snapshot schema {schema!r}")
+    # R3: EXACT pairing. Cross-version combinations are rejected.
+    if schema in REQUIRED_PAIRING:
+        expected_store = REQUIRED_PAIRING[schema]
+        if man.get("manifest_schema") != expected_store:
+            structural.append(
+                f"schema/manifest pairing violation: snapshot schema "
+                f"{schema!r} requires manifest_schema {expected_store!r}, "
+                f"found {man.get('manifest_schema')!r}")
 
     # ---- v3 required fields ----
     if schema == SNAPSHOT_SCHEMA:
@@ -688,30 +836,22 @@ def verify_snapshot(store_dir: str) -> dict:
         for k in _REQUIRED_MANIFEST_FIELDS_V3:
             if k not in man:
                 structural.append(f"manifest missing required field: {k}")
+        structural.extend(_validate_metadata(env, man))
 
+    # R3 properties are derived from the ACTUAL payload, never inferred
+    # from a mismatched manifest.
     replayable = is_replayable(store_dir)
     research_complete = is_research_context_complete(store_dir)
 
     if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2):
         structural.extend(_validate_rows_structure(env))
-        n = env.get("n_rows")
-        rows = env.get("rows")
-        if isinstance(n, int) and isinstance(rows, list) and n != len(rows):
-            structural.append(
-                f"n_rows ({n}) does not agree with len(rows) ({len(rows)})")
-        if isinstance(rows, list) and rows:
-            fd = rows[0][0] if isinstance(rows[0], (list, tuple)) \
-                and len(rows[0]) == 2 else None
-            ld = rows[-1][0] if isinstance(rows[-1], (list, tuple)) \
-                and len(rows[-1]) == 2 else None
-            if fd != env.get("first_date"):
+        structural.extend(_validate_row_metadata(env))
+        if schema == SNAPSHOT_SCHEMA:
+            ev = env.get("corporate_action_evidence")
+            if not is_complete_events_report(ev):
                 structural.append(
-                    f"first_date {env.get('first_date')!r} does not match "
-                    f"the stored rows ({fd!r})")
-            if ld != env.get("last_date"):
-                structural.append(
-                    f"last_date {env.get('last_date')!r} does not match "
-                    f"the stored rows ({ld!r})")
+                    "corporate_action_evidence is missing or structurally "
+                    "incomplete; research context cannot be claimed")
 
     # ---- content integrity: recompute from STORED data ----
     stored_hash = _sha256(payload_text)
