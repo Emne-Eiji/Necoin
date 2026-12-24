@@ -1,212 +1,227 @@
 # NECOIN Phase 3 — Point-in-Time Data Integrity and Snapshot Capture
+## (Corrective Revision R1, 2026-12-24)
 
-**Date:** 2026-12-24 · **Status: COMPLETE (local; publication pending owner authorization at the gate in §12)**
+**Status: COMPLETE locally; publication of this revision pending owner
+authorization at the gate in §12.**
 
-## 1. Executive result
+This report supersedes the original Phase 3 report body committed at
+`009c6a1` where the two disagree. The original commit and all prior history
+are preserved unmodified; this revision adds commits on top.
 
-Phase 3 is implemented, tested, and committed locally on
-`phase3/point-in-time-data-integrity`. The deferred snapshot-capture wiring
-(Phase 1 §C5) is now complete: captures are persistent, immutable,
-content-hashed, atomically written, secrets-refused, and verifiable.
-Corporate-action handling is explicit and fail-closed on ambiguity.
-Instrument identity and universe provenance are explicit, with honest
-limits. No provenance classification was upgraded; no Phase 2 record or
-result was altered.
+---
 
-## 2. Baseline
+## 1. What was wrong in the original implementation (found in review)
 
-- Source branch: `phase2/prediction-ledger-walk-forward`
-- Source commit: `1058ec1cfa7bb1a95670c32ca2ca32c56c8ecc62` (verified
-  present; `git merge-base --is-ancestor` confirms it is an ancestor of the
-  working branch HEAD)
-- Parent commit of Phase 3 work: `1058ec1` (Phase 3 commits stack on it;
-  no rewrite, no amend of any prior commit)
+1. **Snapshots were not replayable.** The original envelope hashed the rows
+   but never stored them: the actual (date, close) series lived only in a
+   separate pickle cache. A snapshot could be hash-verified but not reloaded,
+   and the manifest's implication that it preserved market data was untrue.
+2. **Return basis misdeclared.** The code declared the consumed
+   `indicators.quote[0].close` field "dividend-inclusive by construction".
+   A live probe (2026-12-24) showed `close` differs from
+   `indicators.adjclose[0].adjclose` on 3,741 of 3,770 AAPL rows — the
+   signature of dividend adjustment. `close` is split-adjusted but
+   **dividend-exclusive**; the declared basis was wrong, and the error
+   affected the interpretation of every historical forecast evaluation.
+3. **Corporate-action parser targeted a structure the provider does not
+   return.** The parser expected `events` as a list of records with
+   `startDate`. The real response is a dict of dicts keyed by category,
+   each keyed by epoch-string timestamp
+   (`events.dividends["1344519000"] = {amount, date}`,
+   `events.splits["1598880600"] = {date, numerator, denominator,
+   splitRatio}`). The old parser silently returned `[]` for every real
+   payload — event preservation was claimed but not functioning.
+4. **Exchange identity hard-coded.** AAPL and MSFT were labelled NYSE.
+   Provider metadata says `exchangeName: NMS`, `fullExchangeName:
+   NasdaqGS`, `exchangeTimezoneName: America/New_York`. Both are
+   Nasdaq-listed.
+5. **Snapshot writes were not transaction-safe.** Payload and manifest were
+   written as two separate operations; a failure between them could leave a
+   directory that a later capture might treat as a duplicate.
 
-## 3. Implementation summary
+## 2. What changed in the corrective revision
 
-New modules:
-- `market-advisor/snapshot_store.py` — immutable snapshot persistence:
-  deterministic content identity, atomic writes (temp + `os.replace`),
-  duplicate detection (no-op), conflict refusal (`SnapshotConflict`),
-  manifest with self-hash, secrets scan (refusal before any write),
-  instrument-identity metadata, calendar identity, vintage honesty note.
-- `market-advisor/snapshot_cli.py` — one-shot CLI: `capture SYM…` and
-  `verify <dir>`. Not a service, not a scheduler.
-- `market-advisor/corporate_actions.py` — return-basis declaration,
-  field-discipline guard, event preservation, outcome admissibility
-  (fail-closed on undated/ambiguous events).
-- `market-advisor/tests/test_phase3_snapshot_integrity.py` — 20 offline,
-  deterministic tests.
+### 2.1 Replayable snapshots (`snapshot_store.py`, schema `neco-snapshot-2`)
 
-Modified:
-- `market-advisor/data.py` — fetch now extracts and preserves provider
-  corporate-action events, runs the admissibility check (refuses the fetch
-  on undated-event ambiguity), and returns a `corporate_actions` block
-  (events, return basis, fields consumed, admissibility).
-- `market-advisor/run_evaluation.py` — fresh fetches now flow through
-  `fetch_snapshot`, which captures each fetched response into the
-  snapshot store (best-effort: store I/O failure warns, never corrupts the
-  run). Cached (pkl) rows are not re-captured; the runner says so.
-- `market-advisor/calendar_us.py` — added `CALENDAR_VERSION = "neco-cal-1"`
-  identity constant (no rule changes).
+- The envelope now persists the **exact canonical rows** the research
+  pipeline consumes: `[ISO date, float value]` pairs, deterministic,
+  unrounded, non-finite values refused at canonicalization.
+- New versioned schema `neco-snapshot-2` (store `neco-snapshot-store-2`).
+  The old summary-only `neco-snapshot-1` is **identified, never silently
+  upgraded**: `is_replayable()` returns false for it, `load_rows()` raises,
+  and verification reports it as not replayable. Existing old snapshots on
+  disk are not reinterpreted.
+- `load_rows()` reloads `(dt.date, float)` rows with **no network access**.
+- Verification recomputes integrity **from stored data alone**:
+  `content_hash()` from stored provenance + stored rows, plus a rows-only
+  hash; both are checked against the recorded hashes and the manifest.
+- Verification separates three axes: **structural validity**, **content
+  integrity**, and **analytical admissibility**. A retro-vintage snapshot
+  with calendar warnings is structurally valid and content-intact while
+  `admissible: false` (with notes). Integrity is not permission to analyze.
+- `provider_payload_sha256` is preserved with an explicit note that it
+  identifies the raw HTTP payload and does **not** substitute for the stored
+  canonical rows.
+- Secrets gate runs over the fully serialized payload (rows included)
+  **before any persistent write**: key-context patterns (suspicious JSON key
+  names) plus value-shaped token patterns (sk-/AKIA/PEM/ghp_/xox-/JWT).
+  Prose containing the word "credentials" does not trigger it; a suspicious
+  key name does, even with a harmless value.
 
-## 4. Snapshot architecture and storage behavior
+### 2.2 Transaction-safe capture
 
-- Location: `market-advisor/out/snapshots/<SYMBOL>_<fetched_at>_<hash12>/`
-  under the git-ignored `out/` tree. Snapshots never enter Git.
-- Each snapshot directory holds `payload.json` (the `neco-snapshot-1`
-  envelope, extended additively with `as_of_cutoff`, `calendar_identity`,
-  `instrument_identity`, `provider_request`, `quality_report`,
-  `vintage_note`) and `manifest.json` (`neco-snapshot-store-1`: content
-  hash, stored-payload hash, self-hashed manifest hash, secrets-scan
-  result, calendar and instrument identity, Git policy).
-- Determinism: identical provenance+rows produce byte-identical envelopes
-  and identical content hashes. Two live captures six seconds apart
-  produced different hashes solely because `fetched_at_utc` and the
-  provider's live `meta` differ — expected provider behavior, not a
-  determinism defect (verified by field-level diff: only those two
-  provenance fields changed).
-- Immutability: existing identity + identical content = `duplicate`
-  no-op; existing identity + different content = `SnapshotConflict`,
-  never overwrite. Writes are atomic; a crash leaves a temp file, never a
-  partial target.
-- Verification: `verify_snapshot` re-reads payload and manifest,
-  recomputes the stored-payload hash, checks the manifest self-hash, the
-  schema, and vintage consistency; reports precise reasons.
-- Secrets: a scan of the serialized provenance for credential-like keys
-  runs BEFORE any write; a hit raises and stores nothing (tested).
+Capture now: build envelope → secrets-scan → write payload+manifest into a
+temporary sibling directory → fsync → **verify the complete temp snapshot**
+→ atomic `os.rename` to the final identity. Any failure before the rename
+leaves **no** final directory, and temp state is cleaned up. If the final
+identity already exists: a complete+valid+identical snapshot returns
+`duplicate`; different content raises `SnapshotConflict`; an incomplete or
+invalid directory raises `SnapshotIncomplete` — never silently accepted.
 
-## 5. Provenance classifications and their precise meaning
+### 2.3 Return basis corrected
 
-Unchanged vocabulary (`neco-prov-1`): `historical_retrospective_adjusted`,
-`prospective_snapshot`, `vintage_verified` (evidence-required; still never
-assigned in this codebase).
+`RETURN_BASIS = simple_return_on_split_adjusted_dividend_exclusive_close_
+(yahoo_indicators_quote_close)`, with a note naming `adjclose` as the
+dividend-adjusted series this project deliberately does not consume.
+Corrected everywhere: `corporate_actions.py`, `data.py` output block,
+`provenance.py` standing Yahoo limitations, `PHASE_1_INTEGRITY.md`,
+`PHASE_2_EVALUATION.md`, tests. **Phase 2 results keep their original
+price-return interpretation and are not reinterpreted as total return.**
+A total-return basis (switching to `adjclose`) is documented as a separate
+future, versioned methodology decision; it was not made.
 
-Phase 3 correction: the Phase 1 envelope hard-coded
-`vintage_classification = prospective_snapshot` at capture time, which
-conflated capture time with data vintage. `snapshot_store.capture_and_store`
-now preserves the provenance's own classification and adds an explicit
-`vintage_note`: storing a retrospective pull prospectively does NOT make
-it point-in-time for its historical dates. This was caught by a new test
-(`test_vintage_never_upgraded_by_storage`) during implementation.
+### 2.4 Corporate-action parsing against the real structure
 
-What a stored snapshot establishes: exactly what NECOIN received at the
-capture timestamp, verifiable by hash. What it does NOT establish: that
-the provider showed those values on those historical dates. A hash is
-evidence of content integrity, not historical correctness.
+`extract_events(payload, exchange_tz)` parses the real dict-of-dicts shape:
+- Categories handled: `dividends`, `splits`, `capitalGains` (the URL now
+  requests `events=div,split,capitalGain` — verified: without the parameter
+  the response carries no `events` key at all).
+- Each event preserves: category, original provider record, original
+  timestamp, timestamp key, normalized session date, amount / split ratio /
+  numerator / denominator, currency where provided.
+- Timestamp normalization uses `zoneinfo` with the **provider's own**
+  exchange timezone (`America/New_York` from meta). No timezone available →
+  event `resolved: false` with a reason; nothing is guessed.
+- Four states distinguished honestly: field **absent** (proves nothing),
+  **present but empty**, **extracted**, **malformed/partial** (flagged,
+  never ignored). Requested-but-missing categories (e.g. `capitalGains`,
+  which Yahoo often omits) are listed as absent, not denied.
+- Window comparisons operate on ISO date strings only; epoch ints are never
+  compared against date strings. Events inside a window are disclosed;
+  unresolved events or malformed data make the window **unclassifiable**
+  and the dataset fails closed (`fetch_daily` refuses).
 
-## 6. Corporate-action and return methodology
+### 2.5 Exchange identity from provider metadata
 
-Verified against the Yahoo v8 chart payload structure actually consumed:
-- Only `indicators.quote[].close` is consumed (provider-retroactively-
-  adjusted). `adjclose` is never mixed in; `PRICE_FIELDS_CONSUMED = {"close"}`
-  is a single-field discipline with a mixing guard.
-- Declared return basis: `simple_return_on_provider_adjusted_close_
-  dividend_inclusive_by_construction`. Yahoo's adjustment folds both
-  splits and cash dividends into the adjusted series, so realized simple
-  returns on it are dividend-inclusive by construction — explicit, not
-  assumed.
-- Split guarantee: because the series is back-factored, a split inside the
-  history does not appear as a market loss (synthetic 4:1 test). The flip
-  side is disclosed: the back-factoring embeds corporate-action knowledge
-  from AFTER the observation date (the data-vintage limitation, restated).
-- Events: `payload.chart.result[0].events` are extracted and preserved
-  with dates and amounts. Absent events yield an empty list — never
-  claimed as "no events existed".
-- Fail-closed: an outcome window whose payload contains undated
-  corporate-action events is inadmissible; `fetch_daily` refuses the
-  dataset with a precise reason. Dated events inside a window are
-  preserved for classification (the adjusted series absorbs them).
-- Unresolved: we cannot know WHEN Yahoo last re-adjusted a value, nor
-  reconstruct past adjustment knowledge. Stated, not fixed.
+`data.extract_exchange_identity(meta)` reads `exchangeName`,
+`fullExchangeName`, `exchangeTimezoneName`, `currency`, `instrumentType`,
+`symbol` from chart meta. Nothing is inferred from a symbol; absent fields
+become explicit nulls with explanations and `identity_complete: false`.
+Listing exchange, trading-calendar implementation, and calendar version are
+separate fields — a Nasdaq-listed equity may still be analyzed with the
+project's NYSE-session calendar implementation, and the snapshot says so.
+Snapshot envelopes now carry `NMS / NasdaqGS / America/New_York` for
+AAPL/MSFT; no `"NYSE"` listing assertion remains anywhere.
 
-## 7. Instrument identity and universe provenance
+### 2.6 Documentation consistency
 
-`instrument_identity()` records, per capture: symbol; `stable_identifier:
-null` with an explicit note that Yahoo's chart API exposes no stable
-instrument ID and a ticker is a mutable label, not a permanent identity;
-exchange (NYSE), currency (from provider meta), asset class (equity);
-status scope `observed_at_capture_only`; membership source
-`necoin_fixed_symbol_list` with the note that the universe is a fixed
-hand-curated list and survivorship is UNRESOLVED. Nothing historical or
-fabricated is claimed (no ISIN/CUSIP/permaid invention, no constituent
-reconstruction). This is a foundation for a future defensible universe,
-not a universe.
+- `PHASE_1_INTEGRITY.md`: corporate-action dimension corrected (split-
+  adjusted, dividend-exclusive close; events preserved but not
+  point-in-time); snapshot section now states capture is **implemented**
+  (schema v2), with v1 identified as summary-only.
+- `PHASE_2_EVALUATION.md`: status updated (three runs recorded, final
+  `neco-eval-20261224T045526Z`); protocol section notes the `market: "NYSE"`
+  field names the calendar implementation, not the listing exchange;
+  outcome definition explicitly retains the price-return interpretation;
+  an explicit instruction that Phase 2 results must not be silently
+  reinterpreted as total return.
+- `provenance.py`: standing Yahoo limitation corrected.
 
-## 8. Data-quality and fail-closed behavior
+## 3. Snapshot architecture (current)
 
-Carried forward unchanged: duplicate-date dedupe (first kept), non-finite
-and non-positive close rejection, `as_of` cutoff, MIN_ROWS refusal, stale
-flagging, calendar classification (duplicates / non-session observations /
-mid-series missing, Sandy recognized as closure), no forward-fill. New:
-corporate-action admissibility refusal (undated events), secrets refusal
-before storage, snapshot conflict refusal, store I/O failure warns without
-corrupting a run. Capture integrity and analytical admissibility are kept
-distinct: a verified snapshot may still contain quality warnings (the live
-AAPL capture carried a non-session-observation warning through to its
-quality_report).
+`out/snapshots/<SYMBOL>_<fetched_at>_<content_hash_12>/` (git-ignored):
+`payload.json` (neco-snapshot-2: replayable rows, provenance, request,
+as-of cutoff, calendar + instrument identity, quality report including the
+events summary, vintage note, three hashes) and `manifest.json`
+(self-hashed, secrets-scan result, Git policy). CLI: `snapshot_cli.py
+capture SYM…` / `verify <dir>`; one-shot, no service or scheduler.
 
-## 9. Files changed and reasons
+## 4. Live end-to-end verification (supplemental, 2026-12-24)
 
-See §3. All changes are additive or disclosure-level; no engine, scoring,
-knowledge, or advisory behavior changed.
+- `capture AAPL MSFT` → both stored as `neco-snapshot-2`
+  (AAPL `content_sha256 f62ab6a3f169…`, 3,770 rows 2011-12-27..2026-12-23;
+  MSFT `60de2438a7aa…`).
+- `verify` → `ok: true`, `structural_valid: true`, `content_intact: true`,
+  `replayable: true`, `admissible: false` with correct retro-vintage and
+  calendar-warning notes.
+- Reload offline → 3,770 rows identical to canonical; events: 60 extracted
+  (58 dividends + 2 splits), `capitalGains` reported absent; exchange
+  `NMS / NasdaqGS / America/New_York`.
+- The two original summary-only `neco-snapshot-1` captures remain on disk,
+  correctly identified as non-replayable, untouched.
 
-## 10. Tests executed and exact results
+## 5. Tests and results
 
-- `pytest market-advisor/tests -q` → **156 passed** (Phase 2 baseline 136
-  + 20 new Phase 3 tests; no test weakened, skipped, or removed; the
-  delta is exactly the new file).
-- `pytest prompt-suite/tests -q` → **651 passed** (exit 0; unchanged from
-  Phase 2 baseline).
-- Live end-to-end: `snapshot_cli.py capture AAPL` stored 3,770 rows
-  (`content_sha256 e73d1cd7…`); `snapshot_cli.py verify` → `ok: true`;
-  envelope fields confirmed (retrospective vintage preserved, vintage_note
-  present, calendar `neco-cal-1`, 4 standing limitations).
+- `pytest market-advisor/tests -q` → **176 passed** (Phase 3 original: 156;
+  corrective revision rewrote the 20 Phase 3 tests into 40: replayability
+  round-trip, hash recomputation, row/provenance tamper detection, offline
+  reload, legacy non-replayable identification, integrity-vs-admissibility
+  separation, secret key/value scans, transaction failure-injection and
+  incomplete-directory refusal, dividend-exclusivity, close-vs-adjclose
+  divergence, real-shaped dividend/split/capitalGains fixtures, timezone
+  normalization, absent-vs-empty-vs-malformed events, window
+  classification, Nasdaq metadata, missing-metadata unknowns).
+  No existing test weakened, skipped, or deleted; Phase 1 and Phase 2
+  tests unchanged.
+- `pytest prompt-suite/tests -q` → **651 passed, exit 0** (background run
+  `bg-1798121553941-f13817`, finished 2026-12-24; unchanged from the Phase
+  2 baseline; no prompt-suite file was touched by this revision).
+- Failure-injection specifics: monkeypatched second write raising
+  `OSError` → no published directory, no temp residue; a deleted manifest
+  under an existing identity → `SnapshotIncomplete` on retry, never a
+  duplicate.
 
-## 11. Regressions
+## 6. Remaining limitations (unchanged and unchanged-again)
 
-None. All Phase 1 and Phase 2 tests pass unchanged.
+- Yahoo remains the sole source: vintage, corporate-action timing, and
+  universe integrity stay UNRESOLVED and labelled everywhere.
+- `capitalGains` is requested but Yahoo does not always return it; absence
+  is reported, never denied.
+- The evaluation pkl cache carries no retrieval-time provenance; fresh
+  fetches capture fully, cached-row runs announce no capture.
+- Storage is local disk; no WORM/offsite guarantees. Hashes detect
+  corruption, not an adversary who can re-hash everything.
+- `vintage_verified` remains unreachable without independent as-of evidence.
+- Event-date normalization depends on the provider supplying a timezone;
+  without it events stay unresolved (fail closed).
 
-## 12. Publication gate
+## 7. Commit lineage and publication status
 
-Not yet pushed. The owner authorizes this implementation assignment but
-the prompt does not independently grant push permission. Awaiting explicit
-authorization to push `phase3/point-in-time-data-integrity` to origin
-(no force, no PR, no protected-ref changes).
+- `02df035` Phase 0 baseline (`baseline/local-project`)
+- `c0b0826` audit documentation (`review/necoin-audit-roadmap`)
+- `8460b2d`, `492be05` Phase 1 (`phase1/advisor-integrity`)
+- `c210d23`, `1058ec1` Phase 2 + reconciliation
+  (`phase2/prediction-ledger-walk-forward`)
+- `009c6a1` Phase 3 original (published to origin)
+- **this revision**: new commit(s) on `phase3/point-in-time-data-integrity`,
+  stacked on `009c6a1`, not yet pushed (gate in §12).
 
-## 13. Known limitations and provider constraints
+Protected refs at last verification: `baseline/local-project` `02df035`,
+`phase1/advisor-integrity` `492be05`, `phase2/prediction-ledger-walk-forward`
+`1058ec1`, `review/necoin-audit-roadmap` `c0b0826` — all unchanged.
 
-- Yahoo remains the only source; historical vintage, corporate-action
-  timing, and universe integrity remain UNRESOLVED and are labeled as such
-  everywhere they surface.
-- The pkl evaluation cache carries no retrieval-time provenance; fresh
-  fetches capture fully, cached-row runs announce that no capture occurs.
-- Snapshot storage is local-disk only; no offsite/immutable media, no
-  WORM guarantees. Content hashing detects corruption, not adversarial
-  recomputation of the whole directory (an attacker with write access can
-  re-hash; that is a deployment-security concern, out of scope here).
-- `vintage_verified` remains unreachable without an independent as-of
-  evidence source; none exists for Yahoo.
+## 8. Confirmations
 
-## 14. Confirmations
+- No Phase 0/1/2 branch, ledger record, protocol, or result modified.
+- No amended or rewritten commits; the published Phase 3 commit is intact.
+- No shadow forecasting, trading, surveillance, LLM integration, crypto,
+  new dependencies (stdlib only), scheduler, or Phase 4 work.
+- No provenance classification upgraded; no total-return switch made.
 
-- Phase 0/1/2 history, branches, ledger records, protocol definitions,
-  and evaluation results: NOT modified, NOT rewritten, NOT re-run.
-- No prospective shadow forecasting, no live trading, no brokerage, no
-  market-wide discovery or surveillance, no news ingestion, no LLM or
-  model integration, no crypto, no dashboard redesign, no new dependencies
-  (stdlib only), no scheduler or background service.
-- No provenance classification was upgraded anywhere.
+## 9. Phase 4 prerequisites
 
-## 15. Phase 4 prerequisites and remaining blockers
-
-- A point-in-time data source or a long-running prospective capture
-  program would be needed before any genuine vintage claim; until then,
-  every simulation remains retrospective-vintage by definition.
-- Prospective shadow prediction (Phase 4) can now build on captured
-  snapshots with verified provenance; it must not treat stored
-  retrospective captures as historical point-in-time evidence.
-- Corporate-action event dating: Yahoo's `events.startDate` is an epoch
-  integer while project dates are ISO strings; a normalization step is
-  needed before event-vs-window comparisons in future phases (current
-  Phase 3 code preserves raw values and fails closed on ambiguity).
+Unchanged from the original report, plus: a versioned, preregistered
+methodology decision if a total-return basis is ever adopted; normalization
+of Yahoo `events.startDate` epoch values into the session-date pipeline is
+now implemented for the capture path and should be reused (not reinvented)
+by any prospective capture program.

@@ -1,141 +1,300 @@
-"""Phase 3 (objective C): corporate-action and return-integrity checks.
+"""Phase 3 (objective C, corrective revision): corporate-action and return
+integrity.
 
-What Yahoo's chart API actually exposes for the fields this project
-consumes (verified against the v8 chart payload structure used by
-data.fetch_daily):
+VERIFIED against the live Yahoo v8 chart response (2026-12-24), not assumed:
 
-  - indicators.quote[].close  : split- and dividend-adjusted close,
-    adjusted RETROSPECTIVELY by the provider. The series is already on a
-    consistent total-return-ish price basis (Yahoo's default adjustment),
-    which is why features and outcomes can be computed on it directly.
-  - indicators.adjclose[]     : same adjusted series (Yahoo v8 duplicates
-    it). The project consumes 'close' only; 'adjclose' is never mixed in.
-  - events[]                  : dividend/split events WITH DATES. This is
-    the one place corporate actions are visible. fetch_daily currently
-    discards events; this module defines the honest handling.
+  indicators.quote[0].close   split-adjusted, DIVIDEND-EXCLUSIVE. Observed:
+      quote.close differs from indicators.adjclose[0].adjclose on 3,741 of
+      3,770 AAPL rows (ratio ~0.837 on the oldest rows), which is exactly
+      what dividend adjustment looks like; the 7:1 (2014) and 4:1 (2020)
+      splits are already folded into `close`, so close IS split-adjusted.
+  indicators.adjclose[0].adjclose   the DIVIDEND-ADJUSTED (total-return)
+      series. NOT consumed by this project.
+  events   a DICT OF DICTS keyed by event category, each category keyed by
+      an EPOCH-STRING timestamp:
+        events["dividends"]["1344519000"] =
+            {"amount": 0.094643, "date": 1344519000}
+        events["splits"]["1598880600"] =
+            {"date": 1598880600, "numerator": 4.0, "denominator": 1.0,
+             "splitRatio": "4:1"}
+      The earlier implementation expected a list of records with a
+      `startDate` field. That shape does not occur in the response, so the
+      old parser silently returned [] for every real payload. Corrected here.
+      `capitalGains` is requested but the provider does not always return
+      it; absence of a category is reported, never treated as 'no events'.
 
-Honest position (do not upgrade):
-  - Because 'close' is retroactively adjusted, a split inside the history
-    is ALREADY smoothed out of the series: a 4:1 split shows as a -75%
-    move on the raw historical values the provider served, but Yahoo's
-    adjusted series back-factors, so computed returns do NOT show the
-    split as a loss. That is exactly the guarantee objective C asks for
-    (a split must not be mistaken for a genuine market move) AND exactly
-    the integrity risk (the adjustment embeds future corporate-action
-    knowledge into historical values). Both statements must travel with
-    any result computed on adjusted data.
-  - Dividends: Yahoo's adjustment folds cash dividends into the adjusted
-    series as well, so the realized simple return on 'close' is
-    dividend-INCLUSIVE in provider-adjusted terms. The declared return
-    definition is therefore "simple return on the provider-adjusted close
-    series (dividend-inclusive by construction)". This is explicit, not
-    assumed.
-  - Unadjusted close is NOT consumed anywhere in this project. If a future
-    change mixes fields, the field-mix guard below flags it.
+Return basis (corrected): the pipeline consumes `quote.close`, so realized
+simple returns are SPLIT-ADJUSTED PRICE RETURNS, DIVIDEND-EXCLUSIVE. They
+omit reinvested dividends. A total-return basis would require
+`indicators.adjclose`, which is a separate future methodology decision
+(versioned, preregistered) and is NOT made silently here.
 
-What CANNOT be established here (stated, not fixed):
-  - We cannot verify WHEN Yahoo last re-adjusted a historical value, nor
-    reconstruct the adjustment knowledge available at each past date.
-  - We cannot detect an ambiguous or unresolved corporate action from the
-    fields we consume; where an outcome window contains a dividend/split
-    event that the consumer must reason about, the event record (when
-    present in the payload) is preserved and the observation classified.
+Standing integrity caveat (unchanged): `close` is retroactively adjusted by
+the provider, so the adjustment embeds corporate-action knowledge from
+AFTER the observation date. Splits are back-factored and therefore cannot
+appear as market losses on this basis; the back-factoring itself is the
+data-vintage limitation.
 """
-from dataclasses import dataclass, field
+import datetime as dt
 
-RETURN_BASIS = ("simple_return_on_provider_adjusted_close_"
-                "dividend_inclusive_by_construction")
-PRICE_FIELDS_CONSUMED = {"close"}  # single-field discipline: never mix
-
+RETURN_BASIS = ("simple_return_on_split_adjusted_dividend_exclusive_close_"
+                "(yahoo_indicators_quote_close)")
+RETURN_BASIS_NOTE = (
+    "realized simple returns use Yahoo indicators.quote[0].close, which is "
+    "split-adjusted but DIVIDEND-EXCLUSIVE; reinvested dividends are NOT "
+    "included. A total-return basis would require "
+    "indicators.adjclose[0].adjclose and is an unmade future methodology "
+    "decision, not a silent switch.")
 SPLIT_LOSS_GUARD_NOTE = (
-    "returns are computed on the provider's retrospectively adjusted close "
-    "series; splits inside the history are back-factored by the provider and "
-    "do NOT appear as market losses, but the adjustment embeds corporate-"
-    "action knowledge from AFTER the observation date (data-vintage "
-    "limitation)")
+    "returns are computed on Yahoo's split-adjusted `close` series; splits "
+    "inside the history are back-factored by the provider and do NOT appear "
+    "as market losses, but the adjustment embeds corporate-action knowledge "
+    "from AFTER the observation date (data-vintage limitation)")
+
+PRICE_FIELDS_CONSUMED = {"close"}      # single-field discipline: never mix
+DIVIDEND_ADJUSTED_FIELD = "adjclose"   # known, deliberately NOT consumed
+KNOWN_EVENT_CATEGORIES = ("dividends", "splits", "capitalGains")
+
+# Categories the chart endpoint accepts in its `events` parameter.
+EVENT_REQUEST_PARAMS = "div,split,capitalGain"
+
+# US equities trade in US/Eastern; zoneinfo is stdlib and the tzdata is
+# present on Windows via the system. We never guess a timezone: if the
+# provider supplies one we use it, otherwise the event is unresolved.
+US_EASTERN = "America/New_York"
 
 
-@dataclass
-class CorporateActionCheck:
-    """Result of validating a fetched payload's corporate-action handling."""
-    field_discipline_ok: bool
-    fields_consumed: set
-    fields_seen_in_payload: set
-    events_preserved: list = field(default_factory=list)
-    ambiguous_windows: list = field(default_factory=list)  # [(start,end,kind)]
-    notes: list = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return self.field_discipline_ok
+class EventParseError(Exception):
+    pass
 
 
 def check_field_discipline(consumed: set, present: set) -> bool:
-    """True iff every field used by computation is in the allowed set and no
-    adjusted/unadjusted mixing occurred. Raises nothing; returns status."""
-    return consumed.issubset(PRICE_FIELDS_CONSUMED) or not consumed
+    """True iff the fields used by computation are the allowed set. Guards
+    against silently mixing split-adjusted `close` with dividend-adjusted
+    `adjclose`."""
+    return consumed.issubset(PRICE_FIELDS_CONSUMED)
 
 
-def extract_events(payload: dict) -> list[dict]:
-    """Preserve dividend/split events from a Yahoo chart payload, with their
-    dates, so downstream consumers can classify windows. Never fabricates:
-    absent events means an empty list, not 'no events existed'."""
-    try:
-        events = payload["chart"]["result"][0].get("events") or {}
-    except (KeyError, IndexError, TypeError):
-        return []
-    out = []
-    for kind, items in sorted(events.items()):
-        if not isinstance(items, list):
-            continue
-        for it in items:
-            if isinstance(it, dict) and "startDate" in it:
-                out.append({"event_type": kind,
-                            "date": it.get("startDate"),
-                            "amount": it.get("amount")})
-    return out
+def _normalize_ts(value, exchange_tz: str | None) -> dict:
+    """Normalize one provider event timestamp to a market-session date.
 
-
-def windows_containing_events(event_dates: list, window: tuple) -> list[dict]:
-    """Which corporate-action events fall inside [start_date, end_date]?
-    A window containing an event is NOT automatically invalid (the adjusted
-    series absorbs it), but it must be classifiable, never silently ignored.
-    Returns the matching events with the window they fall in."""
-    out = []
-    for ev in event_dates:
-        d = ev.get("date")
-        if d is None:
-            out.append({**ev, "window": window,
-                        "reason": "event without a date; ambiguity unresolved"})
-        elif window[0] <= d <= window[1]:
-            out.append({**ev, "window": [w.isoformat() if hasattr(w, 'isoformat') else w
-                                         for w in window]})
-    return out
-
-
-def outcome_admissibility(start_date, end_date, events_in_payload: list) -> dict:
-    """Classify a realized-return window for corporate-action ambiguity.
-
-    Policy (fail-closed only where the data genuinely cannot support it):
-      - events list absent from the payload entirely -> admissible with the
-        standing adjusted-series caveat (we consume the provider-adjusted
-        series; events are informational).
-      - events present and none inside the window -> admissible.
-      - events present with undated entries inside/near the window ->
-        'ambiguous': the caller must mark the outcome unscorable with a
-        precise reason rather than guessing.
+    Returns a dict with the original value preserved, a normalized ISO date
+    where defensible, and an explicit `resolved` flag. No guessing: an
+    unusable timestamp, a missing/invalid timezone, or a non-numeric value
+    yields resolved=False with a reason.
     """
-    if not events_in_payload:
-        return {"admissible": True, "status": "admissible_no_events_list",
-                "note": SPLIT_LOSS_GUARD_NOTE}
-    undated = [e for e in events_in_payload if not e.get("date")]
-    if undated:
-        return {"admissible": False, "status": "ambiguous_corporate_action",
-                "reason": f"{len(undated)} undated corporate-action event(s) "
-                          f"in payload; adjustment ambiguity unresolved"}
-    inside = [e for e in events_in_payload
-              if e.get("date") and start_date <= e["date"] <= end_date]
-    return {"admissible": True,
-            "status": "admissible_events_outside_or_adjusted",
-            "events_inside_window": inside,
-            "note": SPLIT_LOSS_GUARD_NOTE}
+    out = {"original_timestamp": value, "normalized_date": None,
+           "resolved": False, "reason": None}
+    if value is None:
+        out["reason"] = "event timestamp is null"
+        return out
+    try:
+        ts = int(value)
+    except (TypeError, ValueError):
+        out["reason"] = f"event timestamp is not numeric: {value!r}"
+        return out
+    out["original_timestamp_int"] = ts
+    if not exchange_tz:
+        out["reason"] = ("exchange timezone unavailable; cannot assign a "
+                         "market session date without guessing")
+        return out
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(exchange_tz)
+    except Exception as e:  # tzdata missing / bad name
+        out["reason"] = f"exchange timezone {exchange_tz!r} unusable: {e}"
+        return out
+    try:
+        aware = dt.datetime.fromtimestamp(ts, dt.timezone.utc).astimezone(tz)
+    except (OverflowError, OSError, ValueError) as e:
+        out["reason"] = f"timestamp {ts} out of range: {e}"
+        return out
+    out["normalized_date"] = aware.date().isoformat()
+    out["resolved"] = True
+    out["exchange_timezone"] = exchange_tz
+    return out
+
+
+def extract_events(payload: dict, exchange_tz: str | None = None) -> dict:
+    """Parse the real Yahoo `events` structure.
+
+    Returns a report distinguishing the four states honestly:
+      {"events_field_present": bool,
+       "events_field_empty": bool,
+       "categories_requested": [...],
+       "categories_absent": [...],       # requested but not returned
+       "events": [normalized...],
+       "malformed": [...],
+       "status": "absent"|"empty"|"extracted"|"partial_malformed",
+       "exchange_timezone": str|None}
+
+    An ABSENT events field is not proof that no corporate actions occurred:
+    it means the provider returned none for this response.
+    """
+    report = {
+        "events_field_present": False,
+        "events_field_empty": False,
+        "categories_requested": list(KNOWN_EVENT_CATEGORIES),
+        "categories_absent": [],
+        "events": [],
+        "malformed": [],
+        "status": "absent",
+        "exchange_timezone": exchange_tz,
+    }
+    try:
+        events = payload["chart"]["result"][0].get("events")
+    except (KeyError, IndexError, TypeError):
+        return report
+    if events is None:
+        return report
+    report["events_field_present"] = True
+    if not isinstance(events, dict):
+        report["status"] = "malformed"
+        report["malformed"].append({
+            "reason": f"events is {type(events).__name__}, expected an "
+                      f"object keyed by event category",
+            "raw_type": type(events).__name__})
+        return report
+
+    normalized = []
+    saw_any = False
+    for category in KNOWN_EVENT_CATEGORIES:
+        if category not in events:
+            report["categories_absent"].append(category)
+            continue
+        bucket = events[category]
+        if not isinstance(bucket, dict):
+            report["malformed"].append({
+                "category": category,
+                "reason": f"category value is {type(bucket).__name__}, "
+                          f"expected an object keyed by epoch timestamp"})
+            continue
+        if not bucket:
+            continue  # present but empty for this category
+        saw_any = True
+        for ts_key, rec in sorted(bucket.items(), key=lambda kv: str(kv[0])):
+            if not isinstance(rec, dict):
+                report["malformed"].append({
+                    "category": category, "timestamp_key": ts_key,
+                    "reason": f"event record is {type(rec).__name__}, "
+                              f"expected an object"})
+                continue
+            norm = _normalize_ts(rec.get("date", ts_key), exchange_tz)
+            ev = {"category": category, "original_record": rec,
+                  "normalized_date": norm["normalized_date"],
+                  "resolved": norm["resolved"],
+                  "original_timestamp": norm.get("original_timestamp", ts_key),
+                  "timestamp_key": ts_key}
+            if norm.get("reason"):
+                ev["resolution_reason"] = norm["reason"]
+            if norm.get("original_timestamp_int") is not None:
+                ev["original_timestamp_int"] = \
+                    norm["original_timestamp_int"]
+            if category == "dividends":
+                ev["amount"] = rec.get("amount")
+                ev["currency"] = rec.get("currency")
+            elif category == "splits":
+                ev["split_ratio"] = rec.get("splitRatio")
+                ev["numerator"] = rec.get("numerator")
+                ev["denominator"] = rec.get("denominator")
+            elif category == "capitalGains":
+                ev["amount"] = rec.get("amount")
+                ev["currency"] = rec.get("currency")
+            normalized.append(ev)
+
+    # unexpected categories are surfaced, never ignored
+    unknown = sorted(set(events) - set(KNOWN_EVENT_CATEGORIES))
+    if unknown:
+        report["unexpected_categories"] = unknown
+
+    report["events"] = normalized
+    if report["malformed"]:
+        report["status"] = "partial_malformed" if normalized else "malformed"
+    elif normalized:
+        report["status"] = "extracted"
+    else:
+        report["events_field_empty"] = True
+        report["status"] = "empty"
+    return report
+
+
+def events_in_window(events_report: dict, start_date, end_date) -> dict:
+    """Corporate actions inside [start_date, end_date] (ISO date strings).
+
+    Fail-closed: a window containing an UNRESOLVED event, or an events
+    report flagged malformed, cannot be classified safely and is returned
+    as not classifiable rather than being treated as clean. All comparisons
+    operate on ISO date strings of the same type; a string is never
+    compared against an integer timestamp.
+    """
+    result = {"classifiable": True, "inside": [], "unresolved_inside": [],
+              "reasons": []}
+    status = events_report.get("status")
+    if status == "malformed" or status == "partial_malformed":
+        result["classifiable"] = False
+        result["reasons"].append(
+            f"events report status is {status!r}; malformed event data "
+            f"prevents safe window classification")
+        return result
+    if status == "absent":
+        result["reasons"].append(
+            "provider returned no events field for this response; absence "
+            "is not proof that no corporate actions occurred")
+        return result
+
+    for ev in events_report.get("events", []):
+        d = ev.get("normalized_date")
+        if d is None:
+            if not ev.get("resolved"):
+                result["unresolved_inside"].append(
+                    {k: ev.get(k) for k in ("category", "timestamp_key",
+                                            "resolution_reason")
+                     if k in ev})
+            continue
+        if str(start_date) <= str(d) <= str(end_date):
+            if not ev.get("resolved"):
+                result["unresolved_inside"].append(
+                    {k: ev.get(k) for k in ("category", "timestamp_key")
+                     if k in ev})
+            else:
+                result["inside"].append(ev)
+
+    if result["unresolved_inside"]:
+        result["classifiable"] = False
+        result["reasons"].append(
+            f"{len(result['unresolved_inside'])} corporate-action event(s) "
+            f"in the window could not be assigned a market session date")
+    return result
+
+
+def outcome_admissibility(start_date, end_date, events_report: dict) -> dict:
+    """Classify a realized-return window for corporate-action integrity.
+
+    Policy:
+      - status absent -> admissible with the standing caveat (we consume the
+        provider's split-adjusted close; absence of an events field proves
+        nothing).
+      - events extracted, none inside the window, none unresolved ->
+        admissible.
+      - events inside the window -> admissible ON THIS BASIS (splits are
+        already back-factored out of `close`; dividends are excluded from
+        the return definition by declaration), with the events listed.
+      - unresolved event dates or malformed event data -> NOT admissible:
+        the caller must refuse rather than guess.
+    """
+    window = events_in_window(events_report, start_date, end_date)
+    base_note = SPLIT_LOSS_GUARD_NOTE + " " + RETURN_BASIS_NOTE
+    if not window["classifiable"]:
+        return {"admissible": False,
+                "status": "ambiguous_corporate_action",
+                "reason": "; ".join(window["reasons"]),
+                "detail": window}
+    status = ("admissible_events_extracted"
+              if events_report.get("status") == "extracted"
+              else f"admissible_events_{events_report.get('status')}")
+    return {"admissible": True, "status": status,
+            "events_inside_window": window["inside"],
+            "events_field_present":
+                events_report.get("events_field_present"),
+            "categories_absent": events_report.get("categories_absent", []),
+            "note": base_note}

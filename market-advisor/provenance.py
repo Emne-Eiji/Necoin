@@ -87,8 +87,10 @@ def make_provenance(symbol: str, url: str, fetched_at: str,
 YAHOO_RETROSPECTIVE_LIMITATIONS = [
     "data_vintage NOT established: a current pull cannot prove what the "
     "provider showed on each historical date",
-    "corporate_action integrity NOT established: 'close' is retroactively "
-    "adjusted for later splits/dividends",
+    "corporate_action integrity NOT established: 'close' is the provider's "
+    "SPLIT-adjusted, DIVIDEND-EXCLUSIVE series, retroactively back-factored "
+    "for later splits; total-return outcomes would require indicators."
+    "adjclose, which this project does not consume",
     "universe integrity NOT established: single-ticker history says nothing "
     "about the historical investable universe (survivorship risk)",
     "provider may revise historical values without notice",

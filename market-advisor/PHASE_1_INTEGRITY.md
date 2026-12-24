@@ -52,8 +52,15 @@ Vintage classifications:
    Yahoo may revise history; retroactively adjusted closes embed later
    corporate actions.
 3. **Corporate-action integrity** — **NOT established.** The `close` field
-   is provider-adjusted; adjustments reflect all splits/dividends known to
-   the provider today, including those after the observation date.
+   consumed by this project is Yahoo's split-adjusted, **dividend-EXCLUSIVE**
+   series (`indicators.quote[0].close`; the dividend-adjusted total-return
+   series is `indicators.adjclose[0].adjclose`, deliberately not consumed).
+   Split back-factoring reflects all splits known to the provider today,
+   including those after the observation date. Realized simple returns on
+   this basis are price returns and omit reinvested dividends; event records
+   (dividends, splits, capital gains) are preserved and normalized by
+   `corporate_actions.py`, but their presence does not make the underlying
+   historical data point-in-time.
 4. **Universe integrity** — **NOT established.** Single-ticker history says
    nothing about the historical investable universe; survivorship risk is
    unresolved.
@@ -69,8 +76,13 @@ retrospective adjusted-vintage simulations.
 `provenance.snapshot_record(provenance, rows)` produces a deterministic,
 content-hashed envelope (`neco-snapshot-1`) suitable for storing future
 retrievals immutably. Same input yields byte-identical output; any change
-to rows or provenance changes `content_sha256`. Phase 1 provides the
-mechanism; wiring it into an automated capture pipeline is future work.
+to rows or provenance changes `content_sha256`. Phase 1 provided the
+envelope mechanism only. The Phase 3 corrective revision implements the
+actual capture pipeline (`snapshot_store.py`, schema `neco-snapshot-2`):
+replayable persistence of the canonical rows, transaction-safe writes,
+hash-recomputation verification, and offline reload without network
+access. Summary-only `neco-snapshot-1` artifacts are identified as
+non-replayable and are never presented as replayable.
 Snapshots do not retroactively repair historical vintage limitations.
 
 ## Market calendar (`calendar_us.py`, `calendar_validate.py`)

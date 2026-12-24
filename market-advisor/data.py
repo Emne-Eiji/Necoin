@@ -28,8 +28,11 @@ import calendar_validate
 import corporate_actions
 import provenance
 
+# `events` is requested explicitly so the chart endpoint returns the
+# dividend/split/capital-gain collections (verified 2026-12-24: without the
+# parameter the response carries no `events` key at all).
 YAHOO_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
-             "?range=15y&interval=1d")
+             "?range=15y&interval=1d&events=div%2Csplit%2CcapitalGain")
 STALE_DAYS = 7
 MIN_ROWS = 260
 # Warn (but continue) when unexpected mid-series sessions are missing.
@@ -38,6 +41,52 @@ MAX_MID_SERIES_MISSING = 5
 
 class DataRefused(Exception):
     """Raised whenever the advisor must refuse instead of guessing."""
+
+
+def extract_exchange_identity(meta: dict | None) -> dict:
+    """Instrument/exchange identity taken from PROVIDER METADATA ONLY.
+
+    Never inferred from a symbol. AAPL and MSFT are Nasdaq-listed
+    (exchangeName 'NMS', fullExchangeName 'NasdaqGS'), which the earlier
+    hard-coded 'NYSE' label got wrong. Listing exchange, trading-calendar
+    implementation, and calendar version are deliberately separate fields.
+
+    Absent metadata yields explicit nulls plus an explanation, never a
+    guess.
+    """
+    meta = meta or {}
+    exch_code = meta.get("exchangeName")
+    exch_name = meta.get("fullExchangeName")
+    tz = meta.get("exchangeTimezoneName")
+    out = {
+        "symbol": meta.get("symbol"),
+        "provider_exchange_code": exch_code,
+        "provider_exchange_name": exch_name,
+        "exchange_timezone": tz,
+        "currency": meta.get("currency"),
+        "instrument_type": meta.get("instrumentType"),
+        "stable_identifier": None,
+        "stable_identifier_note": (
+            "the chart endpoint supplies no stable instrument identifier "
+            "(no ISIN/CUSIP/permID in the fields consumed); a symbol is a "
+            "mutable label, not a permanent identity"),
+        "identity_observed_at_utc": None,  # filled by the caller
+        "identity_source": "yahoo_chart_meta",
+        "identity_complete": bool(exch_code and tz),
+        "identity_notes": [],
+    }
+    if not exch_code:
+        out["identity_notes"].append(
+            "provider meta carries no exchangeName; listing exchange is "
+            "UNKNOWN and is never inferred from the symbol")
+    if not tz:
+        out["identity_notes"].append(
+            "provider meta carries no exchangeTimezoneName; event-date "
+            "normalization to a market session will fail closed")
+    if not meta.get("currency"):
+        out["identity_notes"].append(
+            "provider meta carries no currency")
+    return out
 
 
 def _get_json(url: str) -> dict:
@@ -100,12 +149,19 @@ def fetch_daily(ticker: str, as_of: dt.date | None = None) -> dict:
     last = rows[-1][0]
     stale_days = (as_of - last).days
 
-    # Phase 3 (objective C): corporate-action discipline. We consume ONLY the
-    # provider-adjusted 'close' field; events are preserved for classification,
-    # and any field-mixing or undated-event ambiguity is surfaced, never guessed.
-    events = corporate_actions.extract_events(payload)
+    # Phase 3 (objective C, corrective): corporate-action discipline against
+    # the REAL provider structure. Events are a dict of dicts keyed by epoch
+    # timestamp; dates normalize via the provider's own exchange timezone
+    # (never guessed). Undated/unresolvable events inside the window make the
+    # dataset inadmissible rather than guessed.
+    identity = extract_exchange_identity(meta)
+    identity["identity_observed_at_utc"] = \
+        dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    events_report = corporate_actions.extract_events(
+        payload, exchange_tz=identity["exchange_timezone"])
+    events_report["exchange_timezone"] = identity["exchange_timezone"]
     ca_check = corporate_actions.outcome_admissibility(
-        rows[0][0].isoformat(), last.isoformat(), events)
+        rows[0][0].isoformat(), last.isoformat(), events_report)
     if not ca_check["admissible"]:
         # Fail closed: ambiguous corporate-action data makes the dataset
         # inadmissible for return-based research until resolved.
@@ -162,11 +218,18 @@ def fetch_daily(ticker: str, as_of: dt.date | None = None) -> dict:
         "vintage_classification": prov["vintage_classification"],
         "calendar_report": cal_report,
         "calendar_warnings": cal_warnings,
-        # Phase 3: corporate-action / return-basis metadata
+        # Phase 3: instrument/exchange identity from provider metadata only
+        # (AAPL/MSFT are Nasdaq-listed; never hard-coded), corporate-action
+        # event report parsed from the real nested structure, and the
+        # corrected return basis (split-adjusted, dividend-EXCLUSIVE).
+        "exchange_identity": identity,
         "corporate_actions": {
-            "events_preserved": events,
+            "events_report": events_report,
             "return_basis": corporate_actions.RETURN_BASIS,
+            "return_basis_note": corporate_actions.RETURN_BASIS_NOTE,
             "fields_consumed": sorted(corporate_actions.PRICE_FIELDS_CONSUMED),
+            "fields_deliberately_not_consumed":
+                sorted([corporate_actions.DIVIDEND_ADJUSTED_FIELD]),
             "admissibility": ca_check,
         },
     }

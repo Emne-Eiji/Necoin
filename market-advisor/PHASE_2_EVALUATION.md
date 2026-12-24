@@ -1,6 +1,8 @@
 # NECOIN Phase 2 — Prediction Ledger & Historical Walk-Forward Evaluation
 
-Status: implementation complete; evaluation run in progress.
+Status: implementation complete; three evaluation runs recorded (final:
+`neco-eval-20261224T045526Z`); see the Phase 2 report and its reconciliation
+addendum under `docs/governance/`.
 
 ## 1. Storage design
 
@@ -68,12 +70,20 @@ schema, and the run-level snapshot SHA-256.
 
 Versioned protocol (`neco-eval-1`) fixing, before any result was examined:
 
-- instruments: AAPL, MSFT (NYSE)
+- instruments: AAPL, MSFT. NOTE (Phase 3 correction): the protocol's
+  `market: "NYSE"` names the trading-calendar implementation used for
+  session checks; it is not an assertion about listing exchange. Yahoo
+  metadata shows both symbols are Nasdaq-listed (NMS / NasdaqGS). The
+  Phase 2 protocol hash and records are frozen and unchanged.
 - horizons: 1, 2, 5, 21, 252 trading sessions
-- origin frequency: every 5th observed NYSE session (ascending)
+- origin frequency: every 5th observed NYSE-calendar session (ascending)
 - training-window policy: expanding window, minimum 300 eligible
   forward-return examples per horizon
-- outcome: simple return between closes at origin and origin+h sessions
+- outcome: simple return between closes at origin and origin+h sessions,
+  computed on Yahoo `indicators.quote[0].close` — the provider's
+  split-adjusted, DIVIDEND-EXCLUSIVE series. Phase 2 results retain this
+  original price-return interpretation; they are NOT total-return
+  performance and must not be reinterpreted as such.
 - benchmarks (fixed): zero return; historical base rate; block-bootstrap
   CI on mean error
 - dependence treatment: overlap flagged per group; `n_eff_blocks`
