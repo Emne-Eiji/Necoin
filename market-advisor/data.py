@@ -25,6 +25,7 @@ import ssl
 import urllib.request
 
 import calendar_validate
+import corporate_actions
 import provenance
 
 YAHOO_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
@@ -99,6 +100,17 @@ def fetch_daily(ticker: str, as_of: dt.date | None = None) -> dict:
     last = rows[-1][0]
     stale_days = (as_of - last).days
 
+    # Phase 3 (objective C): corporate-action discipline. We consume ONLY the
+    # provider-adjusted 'close' field; events are preserved for classification,
+    # and any field-mixing or undated-event ambiguity is surfaced, never guessed.
+    events = corporate_actions.extract_events(payload)
+    ca_check = corporate_actions.outcome_admissibility(
+        rows[0][0].isoformat(), last.isoformat(), events)
+    if not ca_check["admissible"]:
+        # Fail closed: ambiguous corporate-action data makes the dataset
+        # inadmissible for return-based research until resolved.
+        raise DataRefused(f"{ticker}: {ca_check['reason']}")
+
     # Phase 1 (Stage C): typed provenance + explicit vintage classification.
     prov = provenance.make_provenance(
         symbol=sym,
@@ -150,4 +162,11 @@ def fetch_daily(ticker: str, as_of: dt.date | None = None) -> dict:
         "vintage_classification": prov["vintage_classification"],
         "calendar_report": cal_report,
         "calendar_warnings": cal_warnings,
+        # Phase 3: corporate-action / return-basis metadata
+        "corporate_actions": {
+            "events_preserved": events,
+            "return_basis": corporate_actions.RETURN_BASIS,
+            "fields_consumed": sorted(corporate_actions.PRICE_FIELDS_CONSUMED),
+            "admissibility": ca_check,
+        },
     }

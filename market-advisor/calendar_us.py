@@ -26,6 +26,9 @@ import datetime as dt
 
 MARKET = "NYSE"
 SUPPORTED = {MARKET}
+# Identity of this calendar implementation for provenance records (Phase 3).
+# Bump when holiday rules, observed-day rules, or extraordinary closures change.
+CALENDAR_VERSION = "neco-cal-1"
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
