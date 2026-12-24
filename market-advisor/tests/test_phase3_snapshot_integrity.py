@@ -189,7 +189,8 @@ def test_legacy_snapshot_not_reported_replayable(tmp_path):
     assert SS.is_replayable(str(d)) is False
     rep = SS.verify_snapshot(str(d))
     assert rep["replayable"] is False
-    assert any("cannot be replayed" in n
+    assert rep["research_context_complete"] is False
+    assert any("cannot be claimed" in n or "cannot be replayed" in n
                for n in rep["admissibility_notes"])
     with pytest.raises(SS.SnapshotError):
         SS.load_rows(str(d))
@@ -256,13 +257,13 @@ def test_vintage_never_upgraded_by_storage(tmp_path):
         env["vintage_note"]
 
 
-def test_schema_version_is_v2(tmp_path):
+def test_schema_version_is_v3(tmp_path):
     rec = SS.capture_and_store(_fetched(), str(tmp_path))
     env = SS.load_envelope(rec["snapshot_dir"])
-    assert env["snapshot_schema"] == "neco-snapshot-2"
+    assert env["snapshot_schema"] == "neco-snapshot-3"
     man = SS.manifest_of(rec["snapshot_dir"])
-    assert man["manifest_schema"] == "neco-snapshot-store-2"
-    assert man["snapshot_schema"] == "neco-snapshot-2"
+    assert man["manifest_schema"] == "neco-snapshot-store-3"
+    assert man["snapshot_schema"] == "neco-snapshot-3"
 
 
 # =============================================================== 6. transactions

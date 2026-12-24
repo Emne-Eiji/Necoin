@@ -58,6 +58,18 @@ KNOWN_EVENT_CATEGORIES = ("dividends", "splits", "capitalGains")
 # Categories the chart endpoint accepts in its `events` parameter.
 EVENT_REQUEST_PARAMS = "div,split,capitalGain"
 
+# Documented allowlist of UNDERSTOOD event categories. A category outside
+# this list is preserved with its raw records but classified UNREVIEWED and
+# treated as potentially material to return interpretation until someone
+# explicitly reviews and extends this allowlist. A category is never marked
+# understood merely because it was absent from one live response; the
+# allowlist is a deliberate, reviewed decision.
+UNDERSTOOD_EVENT_CATEGORIES = frozenset({
+    "dividends",
+    "splits",
+    "capitalGains",
+})
+
 # US equities trade in US/Eastern; zoneinfo is stdlib and the tzdata is
 # present on Windows via the system. We never guess a timezone: if the
 # provider supplies one we use it, otherwise the event is unresolved.
@@ -202,10 +214,26 @@ def extract_events(payload: dict, exchange_tz: str | None = None) -> dict:
                 ev["currency"] = rec.get("currency")
             normalized.append(ev)
 
-    # unexpected categories are surfaced, never ignored
-    unknown = sorted(set(events) - set(KNOWN_EVENT_CATEGORIES))
-    if unknown:
-        report["unexpected_categories"] = unknown
+    # unexpected categories: preserved with their ORIGINAL raw records,
+    # classified as unreviewed, never discarded. An unknown category is
+    # potentially material until explicitly reviewed against the allowlist.
+    unexpected = {}
+    unknown = sorted(set(events) - set(UNDERSTOOD_EVENT_CATEGORIES))
+    for cat in unknown:
+        raw = events[cat]
+        entry = {"category": cat, "classification": "unreviewed_unknown",
+                 "original_records": raw}
+        if isinstance(raw, dict):
+            entry["n_records"] = len(raw)
+        else:
+            entry["raw_type"] = type(raw).__name__
+            report["malformed"].append({
+                "category": cat,
+                "reason": f"unexpected category value is {type(raw).__name__}"
+                          f", expected an object keyed by epoch timestamp"})
+        unexpected[cat] = entry
+    if unexpected:
+        report["unexpected_categories"] = unexpected
 
     report["events"] = normalized
     if report["malformed"]:
@@ -221,14 +249,17 @@ def extract_events(payload: dict, exchange_tz: str | None = None) -> dict:
 def events_in_window(events_report: dict, start_date, end_date) -> dict:
     """Corporate actions inside [start_date, end_date] (ISO date strings).
 
-    Fail-closed: a window containing an UNRESOLVED event, or an events
-    report flagged malformed, cannot be classified safely and is returned
-    as not classifiable rather than being treated as clean. All comparisons
-    operate on ISO date strings of the same type; a string is never
-    compared against an integer timestamp.
+    Fail-closed: a window containing an UNRESOLVED event, an events report
+    flagged malformed, or ANY unreviewed/unknown event category cannot be
+    classified safely and is returned as not classifiable rather than being
+    treated as clean. An unknown category is treated as potentially material
+    to return interpretation until explicitly reviewed; the date of its
+    effect is unknown, so it blocks the window regardless of position. All
+    comparisons operate on ISO date strings of the same type; a string is
+    never compared against an integer timestamp.
     """
     result = {"classifiable": True, "inside": [], "unresolved_inside": [],
-              "reasons": []}
+              "unknown_categories": [], "reasons": []}
     status = events_report.get("status")
     if status == "malformed" or status == "partial_malformed":
         result["classifiable"] = False
@@ -241,6 +272,17 @@ def events_in_window(events_report: dict, start_date, end_date) -> dict:
             "provider returned no events field for this response; absence "
             "is not proof that no corporate actions occurred")
         return result
+
+    unknown = events_report.get("unexpected_categories") or {}
+    if unknown:
+        cats = sorted(unknown)
+        result["unknown_categories"] = cats
+        result["classifiable"] = False
+        result["reasons"].append(
+            f"unreviewed/unknown corporate-action category(ies) present: "
+            f"{cats}; their effect on return interpretation cannot be "
+            f"classified until the categories are explicitly reviewed "
+            f"(fail-closed)")
 
     for ev in events_report.get("events", []):
         d = ev.get("normalized_date")
@@ -279,8 +321,10 @@ def outcome_admissibility(start_date, end_date, events_report: dict) -> dict:
       - events inside the window -> admissible ON THIS BASIS (splits are
         already back-factored out of `close`; dividends are excluded from
         the return definition by declaration), with the events listed.
-      - unresolved event dates or malformed event data -> NOT admissible:
-        the caller must refuse rather than guess.
+      - unresolved event dates, malformed event data, or any unreviewed/
+        unknown event category -> NOT admissible: the caller must refuse
+        rather than guess. An unknown category is potentially material
+        regardless of where it would fall in the window.
     """
     window = events_in_window(events_report, start_date, end_date)
     base_note = SPLIT_LOSS_GUARD_NOTE + " " + RETURN_BASIS_NOTE

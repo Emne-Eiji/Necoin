@@ -1,42 +1,50 @@
 """Phase 3: persistent, REPLAYABLE immutable snapshot store (stdlib only).
 
-Corrective revision (2026-12-24). The original Phase 3 implementation hashed
-rows but never stored them: the envelope carried provenance and a content
-hash, while the actual (date, close) rows existed only in a separate pickle
-cache. A snapshot could be verified but not replayed, and the manifest's
-claim of preserving market data was untrue. This revision fixes that.
+Corrective revisions R1+R2 (2026-12-24).
 
-Schema: `neco-snapshot-2`
+Schema history (all versions coexist; an older snapshot is never silently
+reinterpreted or upgraded):
 
-  neco-snapshot-2 (this module) REPLAYABLE: persists the exact canonical
-  rows the research pipeline consumes, so a snapshot can be reloaded with no
-  network access and the original content hash recomputed from stored data.
-  neco-snapshot-1 (Phase 1 helper, and the first Phase 3 capture) is
-  SUMMARY-ONLY: provenance + hashes, no rows. It is identified as such
-  (`replayable: false`) and must never be presented as replayable. Old
-  snapshots are NOT silently reinterpreted under the new schema.
+  neco-snapshot-1  summary-only legacy: provenance + hashes, NO rows.
+                   Not replayable, not research-context complete.
+  neco-snapshot-2  replayable price rows, but corporate-action evidence is
+                   a SUMMARY only (status/counts/absent categories): price
+                   data replayable, full research context NOT preserved.
+  neco-snapshot-3  replayable price rows AND the complete normalized
+                   corporate-action report (every extracted event with its
+                   original provider record, original timestamp, normalized
+                   session date, resolution status; malformed entries with
+                   reasons; unreviewed/unknown categories with their raw
+                   records). Full research-context replayable.
 
-Verification reports three DISTINCT things, which are often confused:
-  structural validity   files exist, parse, and have the right shape
-  content integrity     stored bytes and rows reproduce the recorded hashes
-  analytical admissibility  corporate-action / vintage / quality conditions
-                        that make the data usable for a given purpose
-A snapshot can pass the first two and still fail the third: integrity is
-not permission to analyze.
+Five DISTINCT properties, reported separately and never conflated:
+  structural_valid            files exist, parse, and match the schema shape
+  content_intact              stored bytes/rows/evidence reproduce the
+                              recorded hashes
+  replayable                  price rows can be reloaded offline
+  research_context_complete   complete CA evidence persisted and intact
+  admissible                  vintage/quality/CA conditions allow analysis
 
-Transactions: payload and manifest are written into a temporary sibling
-directory, fully verified there, then atomically renamed to the final
-identity. A failure between writes therefore leaves the final identity
-absent, never half-present, so a later capture cannot mistake an incomplete
-snapshot for a duplicate.
+Hash coverage (precise):
+  rows_payload_sha256    SHA-256 over the canonical JSON of the stored rows
+  content_sha256         SHA-256 over canonical(provenance) + "|" +
+                         canonical(rows)  (v2 and v3)
+  research_context_sha256 SHA-256 over canonical JSON of
+                         {corporate_action_evidence, instrument_identity,
+                          calendar_identity}  (v3 only)
+  stored_payload_sha256  SHA-256 over the payload.json bytes, recorded in
+                         the manifest
+  manifest_sha256        SHA-256 over the manifest with the self-hash field
+                         removed
+
+These detect corruption and alteration of stored content. They do NOT
+protect against an attacker with write access who rewrites and recomputes
+every hash; the local-disk threat-model limitation stands.
 
 Honesty constraints (do not relax):
-  - Storing a retrospective pull does NOT make it point-in-time for its
-    historical dates. The classification is preserved, not upgraded.
-  - `close` is the provider's split-adjusted, dividend-EXCLUSIVE series;
-    the return basis is declared, not implied.
-  - Secrets are scanned over the fully serialized payload BEFORE any
-    persistent write; a hit refuses the capture.
+  - Storing a retrospective pull does NOT make it point-in-time.
+  - `close` is the provider's split-adjusted, dividend-EXCLUSIVE series.
+  - Secrets are scanned over the serialized payload BEFORE any write.
 """
 import datetime as dt
 import hashlib
@@ -50,13 +58,17 @@ import calendar_us
 import corporate_actions
 import provenance
 
-SNAPSHOT_SCHEMA = "neco-snapshot-2"
-SNAPSHOT_SCHEMA_LEGACY = "neco-snapshot-1"
-SNAPSHOT_STORE_SCHEMA = "neco-snapshot-store-2"
+# --- schema versions (coexisting; never silently upgraded) ---
+SNAPSHOT_SCHEMA = "neco-snapshot-3"          # current writes
+SNAPSHOT_SCHEMA_V2 = "neco-snapshot-2"       # replayable rows, CA summary
+SNAPSHOT_SCHEMA_LEGACY = "neco-snapshot-1"   # summary-only
+KNOWN_SCHEMAS = (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2, SNAPSHOT_SCHEMA_LEGACY)
+SNAPSHOT_STORE_SCHEMA = "neco-snapshot-store-3"
+SNAPSHOT_STORE_SCHEMA_V2 = "neco-snapshot-store-2"
+SNAPSHOT_STORE_SCHEMA_LEGACY = "neco-snapshot-store-1"
 
-# Key-context patterns only: a suspicious field NAME followed by a JSON value.
-# Scanning for bare words would false-positive on legitimate prose (the
-# envelope's own note that "no credentials are part of the request").
+# Key-context patterns only: a suspicious field NAME followed by a JSON
+# value. Scanning for bare words would false-positive on legitimate prose.
 _SECRET_KEY_PATTERNS = [
     re.compile(r"\"[^\"]*(?:api[_-]?key|secret|passw(?:or)?d|credential"
                r"|private[_-]?key|access[_-]?token|refresh[_-]?token|bearer"
@@ -74,6 +86,21 @@ _SECRET_VALUE_PATTERNS = [
 ]
 
 CALENDAR_VERSION = getattr(calendar_us, "CALENDAR_VERSION", "neco-cal-1")
+
+_REQUIRED_PAYLOAD_FIELDS_V3 = [
+    "snapshot_schema", "recorded_at_utc", "provider", "symbol",
+    "vintage_classification", "provenance", "rows", "n_rows",
+    "rows_payload_sha256", "content_sha256",
+    "corporate_action_evidence", "research_context_sha256",
+    "instrument_identity", "calendar_identity", "return_basis",
+    "quality_report",
+]
+_REQUIRED_MANIFEST_FIELDS_V3 = [
+    "manifest_schema", "snapshot_id", "snapshot_schema", "symbol",
+    "vintage_classification", "content_sha256", "rows_payload_sha256",
+    "research_context_sha256", "stored_payload_sha256", "n_rows",
+    "manifest_sha256",
+]
 
 
 class SnapshotError(Exception):
@@ -93,9 +120,8 @@ class SnapshotIncomplete(SnapshotError):
 def canonical_rows(rows) -> list[list]:
     """Deterministic canonical form of the pipeline's rows.
 
-    Each row is [ISO date, float value]. Dates are emitted as ISO strings and
-    values as repr-exact floats so a reload reproduces the identical
-    sequence. Nothing is rounded, sorted differently, or reformatted.
+    Each row is [ISO date, float value]. Dates are ISO strings, values
+    repr-exact floats; nothing is rounded or reformatted.
     """
     out = []
     for d, v in rows:
@@ -118,8 +144,7 @@ def rows_from_canonical(canonical: list) -> list[tuple]:
 
 
 def rows_payload_sha256(rows) -> str:
-    """Hash of the canonical rows alone (stable across captures of the same
-    data regardless of when they were fetched)."""
+    """Hash of the canonical rows alone."""
     text = json.dumps(canonical_rows(rows), separators=(",", ":"),
                       sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -165,19 +190,15 @@ def secrets_scan(serialized: str) -> list[str]:
     return hits
 
 
-def instrument_identity(meta: dict | None = None, *, observed_at: str | None = None,
+def instrument_identity(meta: dict | None = None, *,
+                        observed_at: str | None = None,
                         fetched_identity: dict | None = None) -> dict:
     """Instrument/exchange identity from PROVIDER METADATA ONLY.
 
-    `fetched_identity` is data.extract_exchange_identity(meta) when available
-    (the live path). Without it we report explicit unknowns. The exchange is
-    NEVER inferred from the symbol: AAPL and MSFT are Nasdaq-listed
-    (NMS / NasdaqGS), which an earlier hard-coded 'NYSE' label asserted
-    incorrectly.
-
-    Listing exchange, trading-calendar implementation, and calendar version
-    are separate fields: a US equity may be Nasdaq-listed while the project's
-    calendar implementation happens to model NYSE sessions.
+    The exchange is NEVER inferred from the symbol: AAPL and MSFT are
+    Nasdaq-listed (NMS / NasdaqGS). Listing exchange, trading-calendar
+    implementation, and calendar version are separate fields. Absent
+    metadata yields explicit unknowns with explanations.
     """
     meta = fetched_identity if isinstance(fetched_identity, dict) else {}
     ident = {
@@ -197,7 +218,6 @@ def instrument_identity(meta: dict | None = None, *, observed_at: str | None = N
         "identity_complete": bool(meta.get("provider_exchange_code")
                                   and meta.get("exchange_timezone")),
         "identity_notes": list(meta.get("identity_notes", [])) if meta else [],
-        # separate concerns, kept separate on purpose
         "trading_calendar_implementation": "calendar_us.NYSECalendar",
         "calendar_version": CALENDAR_VERSION,
         "calendar_note": (
@@ -216,10 +236,42 @@ def instrument_identity(meta: dict | None = None, *, observed_at: str | None = N
     return ident
 
 
+# ---------------------------------------------------------------- hashing
+
+def content_hash(envelope: dict) -> str:
+    """SHA-256 over canonical(provenance) + '|' + canonical(rows).
+
+    Covers the price rows and provenance only. Corporate-action evidence is
+    covered separately by research_context_sha256 (v3).
+    """
+    prov_payload = _canonical(envelope.get("provenance") or {})
+    row_payload = json.dumps(envelope.get("rows") or [],
+                             separators=(",", ":"), sort_keys=True)
+    return _sha256(prov_payload + "|" + row_payload)
+
+
+def research_context_hash(envelope: dict) -> str:
+    """SHA-256 over the complete research-context evidence (v3).
+
+    Covers: the full normalized corporate-action report (every event with
+    original record/timestamp/normalized date/resolution status, malformed
+    entries with reasons, unreviewed categories with raw records), the
+    instrument identity (including exchange timezone), and the calendar
+    identity.
+    """
+    payload = {
+        "corporate_action_evidence":
+            envelope.get("corporate_action_evidence"),
+        "instrument_identity": envelope.get("instrument_identity"),
+        "calendar_identity": envelope.get("calendar_identity"),
+    }
+    return _sha256(_canonical(payload))
+
+
 # ---------------------------------------------------------------- capture
 
 def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
-    """Build the neco-snapshot-2 envelope INCLUDING the canonical rows."""
+    """Build the neco-snapshot-3 envelope with complete CA evidence."""
     if "provenance" not in fetched or "rows" not in fetched:
         raise SnapshotError("input is not a fetch_daily result "
                             "(missing provenance/rows)")
@@ -238,10 +290,21 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
     ident = instrument_identity(
         None, observed_at=now,
         fetched_identity=fetched.get("exchange_identity"))
+    # the COMPLETE normalized corporate-action report, exactly as produced
+    # by the ingestion/admissibility logic: events with original records,
+    # malformed entries, unreviewed categories with raw records.
+    ca_evidence = ca.get("events_report") or {
+        "events_field_present": False, "events_field_empty": False,
+        "categories_requested": list(corporate_actions.
+                                     UNDERSTOOD_EVENT_CATEGORIES),
+        "categories_absent": [], "events": [], "malformed": [],
+        "status": "absent", "exchange_timezone":
+            ident.get("exchange_timezone")}
 
     envelope = {
         "snapshot_schema": SNAPSHOT_SCHEMA,
         "replayable": True,
+        "research_context_complete": True,
         "recorded_at_utc": now,
         "provider": prov.get("provider"),
         "symbol": prov.get("symbol"),
@@ -254,8 +317,9 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
                                corporate_actions.RETURN_BASIS),
         "return_basis_note": ca.get("return_basis_note",
                                     corporate_actions.RETURN_BASIS_NOTE),
-        "fields_consumed": ca.get("fields_consumed",
-                                  sorted(corporate_actions.PRICE_FIELDS_CONSUMED)),
+        "fields_consumed": ca.get(
+            "fields_consumed",
+            sorted(corporate_actions.PRICE_FIELDS_CONSUMED)),
         "fields_deliberately_not_consumed":
             ca.get("fields_deliberately_not_consumed", []),
         "provenance": prov,
@@ -273,20 +337,15 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
             "calendar_warnings": fetched.get("calendar_warnings", []),
             "stale": fetched.get("stale"),
             "stale_days": fetched.get("stale_days"),
-            "corporate_actions": {
-                "events_status": (ca.get("events_report") or {}).get("status"),
-                "events_field_present":
-                    (ca.get("events_report") or {}).get("events_field_present"),
-                "categories_absent":
-                    (ca.get("events_report") or {}).get("categories_absent"),
-                "n_events": len((ca.get("events_report") or {}).get("events", [])),
-                "admissible": (ca.get("admissibility") or {}).get("admissible"),
-            },
+            "corporate_actions_admissibility":
+                (ca.get("admissibility") or {}).get("admissible"),
         },
+        # COMPLETE normalized corporate-action evidence (v3): every event,
+        # malformed entries, unreviewed categories with raw records
+        "corporate_action_evidence": ca_evidence,
         "n_rows": len(canonical),
         "first_date": canonical[0][0] if canonical else None,
         "last_date": canonical[-1][0] if canonical else None,
-        # the exact canonical rows consumed by the pipeline
         "rows": canonical,
         "rows_payload_sha256": rows_payload_sha256(canonical),
         "provider_payload_sha256": prov.get("payload_sha256"),
@@ -304,18 +363,9 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
             "cannot make a current provider pull point-in-time for its "
             "historical dates")
 
-    # content hash covers provenance + canonical rows: recomputable from
-    # stored data alone, which is what makes integrity verifiable offline.
     envelope["content_sha256"] = content_hash(envelope)
+    envelope["research_context_sha256"] = research_context_hash(envelope)
     return envelope
-
-
-def content_hash(envelope: dict) -> str:
-    """Recompute the content hash from a snapshot envelope's stored inputs."""
-    prov_payload = _canonical(envelope.get("provenance") or {})
-    row_payload = json.dumps(envelope.get("rows") or [],
-                             separators=(",", ":"), sort_keys=True)
-    return _sha256(prov_payload + "|" + row_payload)
 
 
 def capture_and_store(fetched: dict, store_dir: str, *,
@@ -323,16 +373,13 @@ def capture_and_store(fetched: dict, store_dir: str, *,
     """Persist one fetch_daily result as an immutable replayable snapshot.
 
     Transactional: build -> write into a temp sibling -> verify the complete
-    temp snapshot -> atomic rename to the final identity. Failure anywhere
-    before the rename leaves no final directory.
+    temp snapshot -> atomic rename to the final identity.
     """
     envelope = build_envelope(fetched, store_dir=store_dir)
     if as_of:
         envelope["as_of_cutoff"] = as_of
 
     payload_text = json.dumps(envelope, indent=2, sort_keys=True)
-    # secrets gate over the FULLY serialized payload (rows included), before
-    # any persistent write
     hits = secrets_scan(payload_text)
     if hits:
         raise SnapshotError(
@@ -348,7 +395,6 @@ def capture_and_store(fetched: dict, store_dir: str, *,
     os.makedirs(store_dir, exist_ok=True)
 
     if os.path.isdir(final_dir):
-        # An existing identity must be COMPLETE and VALID to be a duplicate.
         rep = verify_snapshot(final_dir)
         if rep["ok"] and rep.get("replayable"):
             with open(os.path.join(final_dir, "payload.json"), "r",
@@ -358,6 +404,8 @@ def capture_and_store(fetched: dict, store_dir: str, *,
                             "content_sha256": envelope["content_sha256"],
                             "stored_payload_sha256": stored_hash,
                             "replayable": True,
+                            "research_context_complete":
+                                rep.get("research_context_complete"),
                             "manifest_sha256": rep.get("manifest_sha256")}
             raise SnapshotConflict(
                 f"snapshot {snap_id} exists with different content; "
@@ -385,6 +433,7 @@ def capture_and_store(fetched: dict, store_dir: str, *,
             "snapshot_id": snap_id,
             "snapshot_schema": SNAPSHOT_SCHEMA,
             "replayable": True,
+            "research_context_complete": True,
             "captured_at_utc": envelope["recorded_at_utc"],
             "provider": envelope["provider"],
             "symbol": envelope["symbol"],
@@ -392,6 +441,7 @@ def capture_and_store(fetched: dict, store_dir: str, *,
             "return_basis": envelope["return_basis"],
             "content_sha256": envelope["content_sha256"],
             "rows_payload_sha256": envelope["rows_payload_sha256"],
+            "research_context_sha256": envelope["research_context_sha256"],
             "stored_payload_sha256": stored_hash,
             "n_rows": envelope["n_rows"],
             "first_date": envelope["first_date"],
@@ -411,7 +461,6 @@ def capture_and_store(fetched: dict, store_dir: str, *,
         manifest_text = json.dumps(manifest, indent=2, sort_keys=True)
         _atomic_write(manifest_path, manifest_text)
 
-        # verify the COMPLETE temp snapshot before publishing it
         rep = verify_snapshot(tmp_dir)
         if not rep["ok"]:
             raise SnapshotError(
@@ -425,13 +474,16 @@ def capture_and_store(fetched: dict, store_dir: str, *,
 
     return {"status": "stored", "snapshot_dir": final_dir,
             "content_sha256": envelope["content_sha256"],
+            "research_context_sha256":
+                envelope["research_context_sha256"],
             "stored_payload_sha256": stored_hash,
             "manifest_sha256": manifest["manifest_sha256"],
             "replayable": True,
+            "research_context_complete": True,
             "identity": envelope["instrument_identity"]}
 
 
-# ---------------------------------------------------------------- load/verify
+# ---------------------------------------------------------------- load
 
 def load_envelope(store_dir: str) -> dict:
     p = os.path.join(store_dir, "payload.json")
@@ -442,23 +494,76 @@ def load_envelope(store_dir: str) -> dict:
 
 
 def load_rows(store_dir: str) -> list[tuple]:
-    """Reconstruct the pipeline's rows from a stored snapshot. No network."""
+    """Reconstruct the pipeline's rows from a stored snapshot. No network.
+
+    Works for neco-snapshot-2 and neco-snapshot-3 (both persist rows).
+    Raises SnapshotError for summary-only v1 or a structurally broken rows
+    collection; callers that must not raise should check is_replayable()
+    first.
+    """
     env = load_envelope(store_dir)
-    if env.get("snapshot_schema") != SNAPSHOT_SCHEMA or "rows" not in env:
+    schema = env.get("snapshot_schema")
+    if schema not in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2):
         raise SnapshotError(
-            f"snapshot is {env.get('snapshot_schema')} and stores no rows; "
-            f"it is not replayable (summary-only)")
-    return rows_from_canonical(env["rows"])
+            f"snapshot is {schema} and stores no rows; it is not replayable "
+            f"(summary-only)")
+    rows = env.get("rows")
+    if not isinstance(rows, list):
+        raise SnapshotError("rows collection is not a list; cannot load")
+    try:
+        return rows_from_canonical(rows)
+    except (ValueError, TypeError) as e:
+        raise SnapshotError(f"stored rows are malformed: {e}")
+
+
+def load_corporate_action_evidence(store_dir: str) -> dict | None:
+    """The complete normalized CA report of a v3 snapshot. None if v1/v2
+    (which never persisted it) or absent."""
+    env = load_envelope(store_dir)
+    return env.get("corporate_action_evidence")
 
 
 def is_replayable(store_dir: str) -> bool:
+    """Price-data replayability: rows persisted and safely loadable."""
     try:
         env = load_envelope(store_dir)
     except (SnapshotError, json.JSONDecodeError, OSError):
         return False
-    return (env.get("snapshot_schema") == SNAPSHOT_SCHEMA
-            and isinstance(env.get("rows"), list)
-            and bool(env.get("replayable")))
+    if env.get("snapshot_schema") not in (SNAPSHOT_SCHEMA,
+                                          SNAPSHOT_SCHEMA_V2):
+        return False
+    rows = env.get("rows")
+    if not isinstance(rows, list):
+        return False
+    try:
+        rows_from_canonical(rows)
+        return True
+    except (SnapshotError, ValueError, TypeError):
+        return False
+
+
+def is_research_context_complete(store_dir: str) -> bool:
+    """Full research-context replayability (v3 with intact CA evidence).
+
+    True only for neco-snapshot-3 whose corporate_action_evidence is
+    present, is a dict, and whose research_context_sha256 recomputes from
+    the stored evidence. Older versions never persisted the evidence, so
+    they honestly report False.
+    """
+    try:
+        env = load_envelope(store_dir)
+    except (SnapshotError, json.JSONDecodeError, OSError):
+        return False
+    if env.get("snapshot_schema") != SNAPSHOT_SCHEMA:
+        return False
+    ev = env.get("corporate_action_evidence")
+    if not isinstance(ev, dict):
+        return False
+    try:
+        return research_context_hash(env) == env.get(
+            "research_context_sha256")
+    except (TypeError, ValueError):
+        return False
 
 
 def manifest_of(store_dir: str) -> dict | None:
@@ -469,9 +574,65 @@ def manifest_of(store_dir: str) -> dict | None:
         return json.load(f)
 
 
+# ---------------------------------------------------------------- verify
+
+def _validate_rows_structure(env: dict) -> list[str]:
+    """Structural validation of the rows collection. Returns problems."""
+    problems = []
+    rows = env.get("rows")
+    if not isinstance(rows, list):
+        return [f"rows is {type(rows).__name__}, expected a list"]
+    prev = None
+    for i, r in enumerate(rows):
+        if not isinstance(r, (list, tuple)) or len(r) != 2:
+            problems.append(f"row {i} is not a two-element record")
+            continue
+        d, v = r
+        if not isinstance(d, str):
+            problems.append(f"row {i} date is {type(d).__name__}, "
+                            f"expected an ISO date string")
+            continue
+        try:
+            parsed = dt.date.fromisoformat(d)
+        except ValueError:
+            problems.append(f"row {i} date {d!r} is not valid ISO 8601")
+            continue
+        if prev is not None:
+            if parsed <= prev:
+                problems.append(
+                    f"row {i} date {d} is not strictly ascending/unique "
+                    f"(previous {prev.isoformat()})")
+        prev = parsed
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            problems.append(f"row {i} price is {type(v).__name__}, "
+                            f"expected a number")
+            continue
+        fv = float(v)
+        if fv != fv or fv in (float("inf"), float("-inf")):
+            problems.append(f"row {i} price is non-finite")
+        elif fv <= 0:
+            problems.append(f"row {i} price {v} is not positive")
+    return problems[:20]  # bounded; first 20 problems suffice
+
+
 def verify_snapshot(store_dir: str) -> dict:
-    """Verify a stored snapshot along three distinct axes."""
-    structural, integrity, admissibility = [], [], []
+    """Verify a stored snapshot. NEVER raises on malformed input: returns
+    a structured report with ok:false and precise reasons."""
+    structural: list[str] = []
+    integrity: list[str] = []
+    admissibility: list[str] = []
+
+    def _result(**extra):
+        schema = extra.pop("schema", None)
+        return {
+            "ok": extra.pop("ok", None) is not False and
+                  not structural and not integrity,
+            "structural_valid": not structural,
+            "content_intact": not integrity,
+            "reasons": structural + integrity,
+            "snapshot_schema": schema,
+            **extra,
+        }
 
     payload_path = os.path.join(store_dir, "payload.json")
     manifest_path = os.path.join(store_dir, "manifest.json")
@@ -481,51 +642,129 @@ def verify_snapshot(store_dir: str) -> dict:
     if structural:
         return {"ok": False, "structural_valid": False,
                 "content_intact": False, "admissible": False,
-                "reasons": structural,
-                "snapshot_schema": None, "replayable": False}
+                "replayable": False, "research_context_complete": False,
+                "reasons": structural, "snapshot_schema": None}
 
     try:
-        env = load_envelope(store_dir)
-        man = manifest_of(store_dir) or {}
+        with open(payload_path, "r", encoding="utf-8") as f:
+            payload_text = f.read()
+        env = json.loads(payload_text)
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            man = json.load(f)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         structural.append(f"unparseable json: {e}")
         return {"ok": False, "structural_valid": False,
                 "content_intact": False, "admissible": False,
-                "reasons": structural}
+                "replayable": False, "research_context_complete": False,
+                "reasons": structural, "snapshot_schema": None}
+
+    if not isinstance(env, dict) or not isinstance(man, dict):
+        structural.append("payload/manifest must be JSON objects")
+        return {"ok": False, "structural_valid": False,
+                "content_intact": False, "admissible": False,
+                "replayable": False, "research_context_complete": False,
+                "reasons": structural, "snapshot_schema": None}
 
     schema = env.get("snapshot_schema")
-    if schema not in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_LEGACY):
+    if schema not in KNOWN_SCHEMAS:
         structural.append(f"unknown snapshot_schema {schema!r}")
+    expected_store = (SNAPSHOT_STORE_SCHEMA if schema == SNAPSHOT_SCHEMA
+                      else SNAPSHOT_STORE_SCHEMA_V2 if
+                      schema == SNAPSHOT_SCHEMA_V2
+                      else SNAPSHOT_STORE_SCHEMA_LEGACY)
+    if schema in KNOWN_SCHEMAS and \
+            man.get("manifest_schema") not in (
+                expected_store, SNAPSHOT_STORE_SCHEMA,
+                SNAPSHOT_STORE_SCHEMA_V2, SNAPSHOT_STORE_SCHEMA_LEGACY):
+        structural.append(
+            f"manifest_schema {man.get('manifest_schema')!r} does not match "
+            f"snapshot schema {schema!r}")
+
+    # ---- v3 required fields ----
+    if schema == SNAPSHOT_SCHEMA:
+        for k in _REQUIRED_PAYLOAD_FIELDS_V3:
+            if k not in env:
+                structural.append(f"payload missing required field: {k}")
+        for k in _REQUIRED_MANIFEST_FIELDS_V3:
+            if k not in man:
+                structural.append(f"manifest missing required field: {k}")
+
     replayable = is_replayable(store_dir)
-    if schema == SNAPSHOT_SCHEMA and "rows" not in env:
-        structural.append("neco-snapshot-2 envelope has no rows collection")
+    research_complete = is_research_context_complete(store_dir)
+
+    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2):
+        structural.extend(_validate_rows_structure(env))
+        n = env.get("n_rows")
+        rows = env.get("rows")
+        if isinstance(n, int) and isinstance(rows, list) and n != len(rows):
+            structural.append(
+                f"n_rows ({n}) does not agree with len(rows) ({len(rows)})")
+        if isinstance(rows, list) and rows:
+            fd = rows[0][0] if isinstance(rows[0], (list, tuple)) \
+                and len(rows[0]) == 2 else None
+            ld = rows[-1][0] if isinstance(rows[-1], (list, tuple)) \
+                and len(rows[-1]) == 2 else None
+            if fd != env.get("first_date"):
+                structural.append(
+                    f"first_date {env.get('first_date')!r} does not match "
+                    f"the stored rows ({fd!r})")
+            if ld != env.get("last_date"):
+                structural.append(
+                    f"last_date {env.get('last_date')!r} does not match "
+                    f"the stored rows ({ld!r})")
 
     # ---- content integrity: recompute from STORED data ----
-    with open(payload_path, "r", encoding="utf-8") as f:
-        payload_text = f.read()
     stored_hash = _sha256(payload_text)
     if man.get("stored_payload_sha256") and \
             stored_hash != man["stored_payload_sha256"]:
         integrity.append("payload bytes do not match the manifest hash "
                          "(corruption or tampering)")
-    if replayable:
-        recomputed = content_hash(env)
-        if recomputed != env.get("content_sha256"):
-            integrity.append(
-                "recomputed content hash does not match the recorded "
-                "content_sha256 (stored provenance/rows were altered)")
-        rows_h = rows_payload_sha256(load_rows(store_dir))
-        if rows_h != env.get("rows_payload_sha256"):
-            integrity.append("recomputed rows hash does not match the "
-                             "recorded rows hash")
-        if man.get("content_sha256") and \
-                man["content_sha256"] != env.get("content_sha256"):
-            integrity.append("manifest content hash disagrees with payload")
+    if replayable and not structural:
+        try:
+            recomputed = content_hash(env)
+            if recomputed != env.get("content_sha256"):
+                integrity.append(
+                    "recomputed content hash does not match the recorded "
+                    "content_sha256 (stored provenance/rows were altered)")
+            rows_h = rows_payload_sha256(load_rows(store_dir))
+            if rows_h != env.get("rows_payload_sha256"):
+                integrity.append("recomputed rows hash does not match the "
+                                 "recorded rows hash")
+            if man.get("content_sha256") and \
+                    man["content_sha256"] != env.get("content_sha256"):
+                integrity.append(
+                    "manifest content hash disagrees with payload")
+        except (SnapshotError, ValueError, TypeError) as e:
+            integrity.append(f"hash recomputation failed: {e}")
+    if schema == SNAPSHOT_SCHEMA:
+        ev = env.get("corporate_action_evidence")
+        if isinstance(ev, dict):
+            try:
+                rch = research_context_hash(env)
+                if rch != env.get("research_context_sha256"):
+                    integrity.append(
+                        "recomputed research_context_sha256 does not match: "
+                        "stored corporate-action evidence, instrument "
+                        "identity, or calendar identity was altered")
+                if man.get("research_context_sha256") and \
+                        man["research_context_sha256"] != \
+                        env.get("research_context_sha256"):
+                    integrity.append(
+                        "manifest research_context hash disagrees with "
+                        "payload")
+            except (TypeError, ValueError) as e:
+                integrity.append(f"research-context hash failed: {e}")
+        elif "corporate_action_evidence" in env:
+            structural.append(
+                "corporate_action_evidence present but not an object")
     if man.get("manifest_sha256"):
-        m2 = dict(man)
-        claimed = m2.pop("manifest_sha256")
-        if _sha256(json.dumps(m2, indent=2, sort_keys=True)) != claimed:
-            integrity.append("manifest self-hash mismatch")
+        try:
+            m2 = dict(man)
+            claimed = m2.pop("manifest_sha256")
+            if _sha256(json.dumps(m2, indent=2, sort_keys=True)) != claimed:
+                integrity.append("manifest self-hash mismatch")
+        except (TypeError, ValueError) as e:
+            integrity.append(f"manifest self-hash check failed: {e}")
     if env.get("vintage_classification") != man.get("vintage_classification"):
         integrity.append("vintage classification differs between payload "
                          "and manifest")
@@ -536,31 +775,55 @@ def verify_snapshot(store_dir: str) -> dict:
         admissibility.append(
             "data are historical_retrospective_adjusted: observation-time "
             "cutoff only; no point-in-time vintage claim")
-    qr = env.get("quality_report") or {}
+    qr = env.get("quality_report")
+    if not isinstance(qr, dict):
+        qr = {}
+        if "quality_report" in env:
+            structural.append("quality_report is present but not an object")
     for w in qr.get("calendar_warnings") or []:
         admissibility.append(f"calendar warning: {w}")
     if qr.get("stale"):
         admissibility.append(
             f"stale data: {qr.get('stale_days')} days beyond as_of")
-    ca = qr.get("corporate_actions") or {}
-    if ca.get("admissible") is False:
-        admissibility.append("corporate-action admissibility failed")
+    if schema == SNAPSHOT_SCHEMA:
+        ev = env.get("corporate_action_evidence")
+        if isinstance(ev, dict):
+            if ev.get("unexpected_categories"):
+                admissibility.append(
+                    f"unreviewed/unknown corporate-action category(ies): "
+                    f"{sorted(ev['unexpected_categories'])}; research "
+                    f"window is NOT admissible until reviewed")
+            if ev.get("status") in ("malformed", "partial_malformed"):
+                admissibility.append(
+                    "corporate-action evidence is malformed; not "
+                    "admissible")
+        else:
+            admissibility.append(
+                "corporate_action_evidence is missing or malformed; not "
+                "admissible")
+    else:
+        admissibility.append(
+            f"schema {schema} does not persist complete corporate-action "
+            f"evidence; research-context completeness cannot be claimed")
     if not replayable:
         admissibility.append(
-            "snapshot is summary-only (no stored rows): it cannot be "
-            "replayed or re-scored")
+            "snapshot is not price-replayable (no loadable stored rows)")
 
-    reasons = structural + integrity
-    return {"ok": not (structural or integrity),
+    ok = not structural and not integrity
+    return {"ok": ok,
             "structural_valid": not structural,
             "content_intact": not integrity,
-            "admissible": not admissibility,
+            "admissible": ok and not admissibility,
             "admissibility_notes": admissibility,
-            "reasons": reasons,
+            "reasons": structural + integrity,
             "snapshot_schema": schema,
+            "manifest_schema": man.get("manifest_schema"),
             "replayable": replayable,
+            "research_context_complete": research_complete,
             "content_sha256": env.get("content_sha256"),
             "rows_payload_sha256": env.get("rows_payload_sha256"),
+            "research_context_sha256":
+                env.get("research_context_sha256"),
             "stored_payload_sha256": stored_hash,
             "manifest_sha256": man.get("manifest_sha256"),
             "vintage_classification": vintage}
