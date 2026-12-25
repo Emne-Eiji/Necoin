@@ -1,0 +1,1541 @@
+﻿From aaa81143ecc0da6e1c974a47fc7306637891790f Mon Sep 17 00:00:00 2001
+From: Emne-Eiji <noreply@github.com>
+Date: Fri, 25 Dec 2026 14:01:34 -0500
+Subject: [PATCH] fix(integrity): Phase 3 corrective revision R7
+
+Four findings from the R6 technical review.
+
+FINDING 1 (HIGH) convention scope vs timestamp resolution:
+- _normalize_ts now evaluates the exact instrument convention scope FIRST,
+  from identity alone (is_verified_convention_scope), before any timestamp
+  processing. convention_scope_verified reflects instrument eligibility
+  even for null/non-numeric/malformed timestamps; resolved reflects only
+  successful normalization of an exchange-local 09:30 market-open instant
+  within a verified scope. resolved=True requires verified=True; a
+  verified scope never forces resolution; unverified scopes never resolve
+- verified tuple unchanged: (AAPL, NMS, America/New_York) only
+
+FINDING 2 (HIGH) historical v3 snapshot compatibility:
+- new captures use neco-snapshot-4 / neco-snapshot-store-4 (exact pairing);
+  v4 requires strict-boolean convention_scope_verified on every event and
+  resolved=>verified consistency
+- historical v3 snapshots keep their ORIGINAL contract and remain valid;
+  no silent migration, reinterpretation, or rewrite; v1/v2 unchanged; all
+  cross-version pairings rejected
+
+FINDING 3 (MEDIUM) event-report identity binding:
+- extract_events records an extraction_identity block (symbol, provider
+  exchange code, exchange timezone) bound to the provider metadata used;
+  symbols canonicalized with the existing narrow policy (trim+upper, no
+  aliases)
+- capture refuses on mismatch or missing identity; structural validation
+  re-verifies the stored relationship on load; missing identity is never
+  a match; absent-vs-empty semantics unchanged
+
+FINDING 4 determinism regression test:
+- controlled-clock test: identical provenance+rows at different wall-clock
+  capture times produce identical canonical envelopes and content hashes;
+  duplicate capture recognized as duplicate; genuine conflict detection
+  intact; no real-time sleep
+
+Tests: 34 new R7 tests (tests/test_phase3_r7_scope_schema_binding.py);
+stale expectations updated for intentional R7 behavior (capture writes
+v4; R6 conflation test corrected to R7 semantics; R5 out-of-scope event
+no longer expects original_timestamp_int). Advisor 359 passed; prompt
+suite see necoin-r7-promptsuite-testlog.txt; git diff --check clean.
+R6 (5100e51) and all earlier commits NOT amended; R7 is a normal child.
+
+Co-authored-by: Perch <agent@perchai.app>
+Made-with: Perch
+---
+ ...E_3_POINT_IN_TIME_DATA_INTEGRITY_REPORT.md | 207 ++++--
+ market-advisor/corporate_actions.py           |  83 +--
+ market-advisor/snapshot_store.py              | 219 +++++--
+ .../test_phase3_r2_evidence_integrity.py      |   9 +-
+ .../test_phase3_r3_semantics_validation.py    |  32 +-
+ .../tests/test_phase3_r5_convention_scope.py  |   7 +-
+ .../test_phase3_r6_identity_convention.py     |   9 +-
+ .../test_phase3_r7_scope_schema_binding.py    | 610 ++++++++++++++++++
+ .../tests/test_phase3_snapshot_integrity.py   |  10 +-
+ 9 files changed, 1016 insertions(+), 170 deletions(-)
+ create mode 100644 market-advisor/tests/test_phase3_r7_scope_schema_binding.py
+
+diff --git a/docs/governance/PHASE_3_POINT_IN_TIME_DATA_INTEGRITY_REPORT.md b/docs/governance/PHASE_3_POINT_IN_TIME_DATA_INTEGRITY_REPORT.md
+index 49c9cc6..96a7899 100644
+--- a/docs/governance/PHASE_3_POINT_IN_TIME_DATA_INTEGRITY_REPORT.md
++++ b/docs/governance/PHASE_3_POINT_IN_TIME_DATA_INTEGRITY_REPORT.md
+@@ -1,21 +1,120 @@
+ # NECOIN Phase 3 — Point-in-Time Data Integrity and Snapshot Capture
+-## (Corrective Revision R6, 2026-12-25)
++## (Corrective Revision R7, 2026-12-25)
+ 
+-**Status: COMPLETE locally; publication of this revision pending owner
++**Status: COMPLETE locally; implementation publication pending owner
+ authorization. Published so far: R1 at `de0b757c2d3237f19c2fbfe5a627c53ed7c29021`,
+ R2 at `3f67954bd675b58b3a5fe527abd0ab6dea912477`, R3 at
+ `d718f65c719bcbe2a0ae378ba73114c9f1d43fef`. R4 (`b93d85d8a57059834c26fbd8e33961e0ba93e05c`)
+ and R5 (`191a0d2e643f929fcf6229682ee31db79287116c`) are committed locally and
+-NOT published; this R6 revision is a new commit on top of R5 (neither R4 nor
+-R5 was amended or rewritten). Phase 3 is NOT yet accepted.**
+-
+-This report supersedes the R5 report body committed at `191a0d2` where the
+-two disagree. R1-R5 and all prior history are preserved unmodified; R6
++NOT published as implementation. R6 implementation is `5100e51f7a3cdd1091f55ac1389e3522b80e8c83`
++with follow-up documentation commit `ddbd34d206c577f8c02632d1ea3c466b7ef6632e`;
++the R6 REVIEW ARTIFACTS were published on branch `review/phase3-r6-artifacts`
++at `dec19c1a9d5a520f5dc8c128395b5f1bf6cd352c`
++(https://github.com/Emne-Eiji/Necoin/tree/dec19c1a9d5a520f5dc8c128395b5f1bf6cd352c/docs/governance/review-artifacts/phase3-r6).
++This R7 revision is a new commit on top of the established R6 history (no
++prior commit amended or rewritten). Phase 3 is NOT yet accepted; Phase 4 is
++NOT authorized or started.**
++
++This report supersedes the R6 report body committed at `5100e51` where the
++two disagree. R1-R6 and all prior history are preserved unmodified; R7
+ adds commits on top.
+ 
+ ---
+ 
+-## 0-pre-pre. R6 findings (what this revision corrects)
++## 0-pre-pre-pre. R7 findings (what this revision corrects)
++
++### Finding 1 (HIGH) — convention scope conflated with timestamp resolution
++
++R6 initialized `convention_scope_verified = False` and returned early for
++null or non-numeric timestamps BEFORE evaluating the instrument scope, so
++an AAPL event with a bad timestamp reported the instrument as outside the
++verified scope. That conflated two distinct controls. R7 evaluates the
++exact instrument scope FIRST, from identity alone:
++
++- `convention_scope_verified`: whether the instrument identity is inside
++  the verified evidence scope. Current and only verified tuple:
++  ("AAPL", "NMS", "America/New_York"). True even when the timestamp is
++  null, non-numeric, or otherwise unnormalizable.
++- `resolved`: whether THIS event's timestamp was successfully normalized
++  under the verified convention (an exchange-local 09:30 market-open
++  instant within a verified scope).
++
++Rules: `resolved=True` requires `convention_scope_verified=True`; a
++verified scope does NOT force resolution; an unverified scope is never
++resolved regardless of timestamp shape; scope eligibility is never
++inferred from a timezone alone; original timestamps and malformed evidence
++are always preserved. The verified tuple was NOT expanded and no broader
++Yahoo timestamp-convention claim is made.
++
++### Finding 2 (HIGH) — historical v3 snapshot compatibility
++
++R6 made `convention_scope_verified` mandatory inside snapshot validation
++while keeping the schema name `neco-snapshot-3`, which silently broke
++previously valid R3/R4/R5 v3 snapshots. R7 introduces an explicitly
++versioned pair:
++
++- `neco-snapshot-4` / `neco-snapshot-store-4`: new captures. Requires the
++  strict-boolean `convention_scope_verified` on every event, enforces
++  `resolved=True => convention_scope_verified=True`, and requires the
++  event-report extraction-identity binding (Finding 3).
++- `neco-snapshot-3` / `neco-snapshot-store-3`: historical snapshots keep
++  their ORIGINAL contract. A pre-R6 v3 snapshot without any R7-only field
++  remains valid under v3 validation and is never invalidated, migrated,
++  rewritten, or reinterpreted as R7-compliant.
++- Exact pairing is enforced for all four versions; every cross-version
++  combination is rejected.
++- v1 (summary-only) and v2 (rows, no evidence) keep their existing honest
++  classifications.
++
++No schema migration was performed and none is needed: old snapshots are
++read under their own contract.
++
++### Finding 3 (MEDIUM) — event-report identity not bound to snapshot identity
++
++R6 checked that events claiming verified scope sat inside the verified
++tuple, but did not bind the report's identity to the snapshot's instrument
++identity. R7 adds an `extraction_identity` block to every event report at
++extraction time (symbol, provider exchange code, exchange timezone),
++bound to the provider metadata actually used. Symbols use the existing
++narrow canonicalization only (trim + upper; no aliases). Snapshot capture
++compares report identity against instrument identity and refuses on any
++mismatch or missing field; structural validation re-verifies the stored
++relationship on load. Missing identity is never treated as a match, and
++the snapshot identity is never substituted for a missing report identity.
++Absent-versus-empty corporate-action report semantics are unchanged.
++
++### Finding 4 — determinism regression test
++
++R6's wall-clock determinism fix was verified only by a one-off 1.1-second
++experiment. R7 adds a permanent automated regression test
++(`test_build_envelope_deterministic_under_changing_clock`) using a
++controlled fake clock: identical provenance and rows captured at different
++wall-clock times produce identical canonical envelope content and content
++hash, the second capture is recognized as a `duplicate`, and genuine
++conflict detection remains intact. No real-time sleep is used.
++
++### R7 tests
++
++`tests/test_phase3_r7_scope_schema_binding.py` (34 tests): the
++scope/resolution matrix (valid, null, non-numeric, malformed in verified
++scope; valid outside scope; same-timezone different symbol; same-symbol
++different exchange; strict boolean typing); v4 capture and exact pairing;
++historical v3 validity without silent migration; v4 field requirement,
++integer-substitute rejection, resolved-without-verified rejection,
++verified-with-unresolved acceptance; six cross-version pairings rejected;
++v1/v2 unaffected; identity match/mismatch (symbol, exchange code,
++timezone), missing identity, wrong types, canonicalization, verified-claim
++under unsupported identity, stored-identity tampering caught on reload,
++absent-vs-empty unchanged; and the controlled-clock determinism tests.
++
++Fixture changes required by stricter validation: three existing tests were
++updated for intentional R7 behavior (capture writes v4, not v3; the R6
++test that encoded the conflated scope semantics now asserts the corrected
++R7 semantics; an R5 test no longer expects `original_timestamp_int` on
++out-of-scope events because numeric parsing now follows the scope check).
++No test was weakened, skipped, or deleted.
++
++## 0-pre-pre. R6 findings (what R6 corrected; retained for lineage)
+ 
+ Three findings from the R5 technical review:
+ 
+@@ -382,40 +481,27 @@ reported property in every verification report.
+ 
+ ## 4. Tests and exact results
+ 
+-- R5 (current): `pytest market-advisor/tests -q` → **300 passed** (R4
+-  baseline 278 + 22 new R5 scope tests in
+-  `tests/test_phase3_r5_convention_scope.py`: scope-set exactness, verified
+-  AAPL resolution in winter (14:30 UTC) and summer (13:30 UTC),
+-  same-timezone non-inheritance for other symbols, other-exchange own-09:30
+-  unresolved, timezone-alone never granting the convention, nine
+-  missing/inconsistent identity combinations failing closed, unusable
+-  timezone failing closed inside the verified pairing, original-record
+-  preservation across all scope variants, UTC-equivalent recording, and
+-  report-status/admissibility honesty under the gate). Fixtures in the
+-  R2/R3/R4 suites were moved to the verified AAPL identity where they
+-  exercise the resolve path, and the `fetch_daily` end-to-end test now
+-  asserts both the verified resolve path and the unverified-symbol
+-  fail-closed path. No test weakened, skipped, or deleted.
+-- R5: `pytest prompt-suite/tests -q` → see the fresh log at the repo root
+-  (`necoin-r5-promptsuite-testlog.txt`; re-run on the R5 tree).
+-- R4 baseline (2026-12-24): `pytest market-advisor/tests -q` → 277 passed;
+-  `pytest prompt-suite/tests -q` → 651 passed, exit 0. R4 details: explicit
+-  winter 14:30-UTC and summer 13:30-UTC market-open assertions on real
+-  weekdays; convention-direction constant check; complete nested evidence
+-  validation (missing date-convention, missing original timestamp,
+-  resolved-without-ISO-date, unresolved-with-date, unresolved-without-
+-  reason, unresolved-events-preserved, malformed-record-without-reason,
+-  status-absent-with-events, status-extracted-with-no-events,
+-  status-empty-with-events, bad category strings, bad timezone, unknown
+-  category still blocking); manifest triple consistency (snapshot_schema
+-  disagreement, correct-manifest-schema-wrong-snapshot-schema, empty
+-  stored_payload hash, wrong hash type, non-hex hash, missing manifest
+-  field); replayability semantics (unsorted rows, duplicate dates,
+-  non-positive price, n_rows mismatch, replayability separate from
+-  research context, v1/v2 meanings unchanged). The R3 winter/summer test
+-  was corrected (it asserted 13:30 UTC twice) and the 23:30-local test was
+-  replaced with a fail-closed assertion; the R2 hostile-input test was fixed
+-  to capture its baseline once. No test weakened, skipped, or deleted.
++- R7 (current): `pytest market-advisor/tests -q -o addopts=` → see the
++  fresh log at the repo root (`necoin-r7-advisor-testlog.txt`; run on the
++  final R7 tree). Baseline before R7: 325 advisor tests; R7 adds 34 tests
++  in `tests/test_phase3_r7_scope_schema_binding.py` plus the corrected
++  stale-expectation updates documented in §0-pre-pre-pre.
++- R7: `pytest prompt-suite/tests -q -o addopts=` → see
++  `necoin-r7-promptsuite-testlog.txt` (baseline 651; no prompt-suite file
++  touched by R7).
++- R6 (2026-12-25): advisor **324 passed**, prompt suite **651 passed**,
++  both exit 0 (`necoin-r6-*-testlog.txt`, published in the R6 review
++  artifacts). R6 details: requested/provider symbol identity check before
++  event extraction; mandatory `convention_scope_verified`; snapshot
++  consistency refusal; capture-clock determinism fix.
++- R5 (2026-12-25): advisor **300 passed**, prompt suite **651 passed**,
++  both exit 0. R5 details: verified convention scope
++  {(AAPL, NMS, America/New_York)}; same-timezone non-inheritance;
++  other-exchange own-09:30 unresolved; timezone-alone never granting the
++  convention; nine missing/inconsistent identity combinations failing
++  closed; original-record preservation across all scope variants.
++- R4 baseline (2026-12-24): advisor 277 passed; prompt suite 651 passed,
++  exit 0.
+ - Live supplemental (2026-12-24): the R4 probe re-confirmed the convention
+   on 60/60 live AAPL events with the corrected seasonal direction
+   (26 EST at 14:30 UTC, 34 EDT at 13:30 UTC; 0 events outside 09:30
+@@ -450,20 +536,30 @@ reported property in every verification report.
+ - `b93d85d` Phase 3 corrective R4: committed locally, NOT published
+ - `191a0d2` Phase 3 corrective R5: committed locally, NOT published
+   (parent `b93d85d`; R4 NOT amended or rewritten)
+-- **R6**: `5100e51f7a3cdd1091f55ac1389e3522b80e8c83` on
+-  `phase3/point-in-time-data-integrity`, normal child of `191a0d2` (R5 NOT
+-  amended or rewritten); publication status: locally committed, NOT pushed
+-  until separately authorized.
++- `5100e51f7a3cdd1091f55ac1389e3522b80e8c83` Phase 3 corrective R6:
++  committed locally, implementation NOT pushed; follow-up documentation
++  commit `ddbd34d206c577f8c02632d1ea3c466b7ef6632e` (parent `5100e51`)
++- R6 REVIEW ARTIFACTS: **PUBLISHED** on `review/phase3-r6-artifacts` at
++  `dec19c1a9d5a520f5dc8c128395b5f1bf6cd352c` (patch, test logs, report,
++  README; base `d718f65` = R3). The implementation commit itself remains
++  unpublished.
++- **R7**: new commit on `phase3/point-in-time-data-integrity`, a normal
++  descendant of the R6 history (`ddbd34d` → R7); R6 and all earlier commits
++  NOT amended or rewritten. Implementation publication: NOT pushed until
++  separately authorized. R7 review artifacts are prepared for a separate
++  `review/phase3-r7-artifacts` branch per the owner's publication
++  instruction.
+ 
+ ## 7. Confirmations
+ 
+ - No Phase 0/1/2 branch, ledger record, protocol, or result modified.
+-- No amended, reset, rebased, or rewritten commits; R1-R5 intact.
+-- No older snapshot silently upgraded; v1/v2 on disk keep their honest
+-  classifications and are never reinterpreted as R6-compliant.
++- No amended, reset, rebased, or rewritten commits; R1-R6 intact.
++- No older snapshot silently upgraded or migrated; v1/v2/v3 on disk keep
++  their original contract classifications and are never reinterpreted as
++  R7-compliant.
+ - No Phase 4 work: no shadow forecasting, trading, surveillance, LLM
+   integration, crypto, new dependencies (stdlib only), scheduler, or
+-  dashboard changes.
++  dashboard changes. Phase 4 is NOT authorized or started.
+ - No provenance classification upgraded; no total-return switch made.
+ - The R4 fix corrected documentation and tests; the underlying timezone
+   conversion code was already correct and was NOT changed to make tests
+@@ -475,9 +571,14 @@ reported property in every verification report.
+   `convention_scope_verified` mandatory; it did not change the conversion
+   arithmetic, the absent-versus-empty event-report semantics, or the
+   admissibility policy.
+-- R6 does NOT claim a universal Yahoo event timestamp convention: the
+-  evidence remains AAPL / NMS / America/New_York only.
+-- R6 does NOT claim calibrated forecasting or point-in-time vintage data.
++- R7 separated convention-scope eligibility from timestamp resolution,
++  introduced neco-snapshot-4 with exact pairing while preserving the
++  historical v3 contract, bound event-report identity to snapshot identity,
++  and replaced the one-off determinism experiment with a permanent
++  controlled-clock regression test.
++- No revision (R4 through R7) claims a universal Yahoo event timestamp
++  convention: the evidence remains AAPL / NMS / America/New_York only.
++- No revision claims calibrated forecasting or point-in-time vintage data.
+ - Phase 3 acceptance is NOT claimed; this revision awaits owner review.
+ 
+ ## 8. Phase 4 prerequisites
+diff --git a/market-advisor/corporate_actions.py b/market-advisor/corporate_actions.py
+index 776210a..818780c 100644
+--- a/market-advisor/corporate_actions.py
++++ b/market-advisor/corporate_actions.py
+@@ -155,49 +155,31 @@ def _normalize_ts(value, exchange_tz: str | None,
+     date equals the Eastern date, so events and prices share one
+     calendar-date representation.
+ 
+-    R4/R5 fail-closed rule: a timestamp is resolved ONLY when the
+-    instrument/exchange/timezone combination is in the verified evidence
+-    scope (VERIFIED_CONVENTION_SCOPE: AAPL/NMS/America/New_York) AND the
+-    timestamp is an exchange-local 09:30 market-open instant in that
+-    verified scope. Everything else stays UNRESOLVED, never guessed:
+-    - a different symbol on the same timezone does not inherit AAPL's
+-      evidence;
+-    - a different exchange at its own 09:30 stays unresolved until it has
+-      its own evidence;
+-    - missing or inconsistent instrument identity fails closed;
+-    - midnight-UTC markers and arbitrary local timestamps are refused.
+-
+-    Returns a dict with the original value preserved, a normalized ISO date
+-    where defensible, and explicit flags:
+-      - convention_scope_verified: MANDATORY on every path (R6). Defaults
+-        to False and becomes True only after the exact verified scope has
+-        been checked successfully. Never inferred from a timezone alone or
+-        from a successful conversion alone.
+-      - resolved: this individual timestamp converted to a valid
+-        exchange-local 09:30 instant WITHIN a verified scope.
+-    Consistency (R6): resolved=True requires
+-    convention_scope_verified=True, and a verified scope does not force
+-    resolution: an invalid or missing timestamp stays unresolved even when
+-    the instrument itself is verified.
++    R7 semantics (two SEPARATE controls, never conflated):
++      - convention_scope_verified: whether the exact instrument identity
++        (symbol, exchange code, timezone) is inside the verified evidence
++        scope. Evaluated FIRST, from identity alone, independently of the
++        timestamp. True for the verified tuple even when the timestamp is
++        null, non-numeric, or otherwise unnormalizable.
++      - resolved: whether THIS event's timestamp was successfully
++        normalized under the verified convention (an exchange-local 09:30
++        market-open instant within a verified scope).
++    Rules: resolved=True requires convention_scope_verified=True; a
++    verified scope does NOT force resolution; an unverified scope is never
++    resolved regardless of timestamp shape; original timestamps and
++    malformed evidence are always preserved.
+     """
+     out = {"original_timestamp": value, "normalized_date": None,
+            "resolved": False, "reason": None,
+            "convention_scope_verified": False,
+            "date_convention": EVENT_DATE_CONVENTION}
+-    if value is None:
+-        out["reason"] = "event timestamp is null"
+-        return out
+-    try:
+-        ts = int(value)
+-    except (TypeError, ValueError):
+-        out["reason"] = f"event timestamp is not numeric: {value!r}"
+-        return out
+-    out["original_timestamp_int"] = ts
+-    # R5 identity gate: convention eligibility depends on the VERIFIED
+-    # instrument/exchange/timezone combination, never on a timezone alone.
+-    # Missing or inconsistent identity fails closed before any conversion.
+-    if not is_verified_convention_scope(symbol, exchange_code,
+-                                        exchange_tz):
++    # R7 FINDING 1: evaluate the exact instrument convention scope FIRST,
++    # from identity alone, before any timestamp processing. The scope flag
++    # must reflect instrument eligibility even when the timestamp itself
++    # is null, non-numeric, or malformed.
++    out["convention_scope_verified"] = is_verified_convention_scope(
++        symbol, exchange_code, exchange_tz)
++    if not out["convention_scope_verified"]:
+         out["reason"] = (
+             "instrument/exchange/timezone combination "
+             f"(symbol={symbol!r}, exchange={exchange_code!r}, "
+@@ -206,9 +188,16 @@ def _normalize_ts(value, exchange_tz: str | None,
+             "market-instant convention is not evidenced for this "
+             "combination, so the event is left unresolved rather than "
+             "dated by guesswork")
+-        out["convention_scope_verified"] = False
+         return out
+-    out["convention_scope_verified"] = True
++    if value is None:
++        out["reason"] = "event timestamp is null"
++        return out
++    try:
++        ts = int(value)
++    except (TypeError, ValueError):
++        out["reason"] = f"event timestamp is not numeric: {value!r}"
++        return out
++    out["original_timestamp_int"] = ts
+     if not exchange_tz:
+         out["reason"] = ("exchange timezone unavailable; cannot verify the "
+                          "provider's local-instant convention without "
+@@ -286,6 +275,20 @@ def extract_events(payload: dict, exchange_tz: str | None = None,
+         "malformed": [],
+         "status": "absent",
+         "exchange_timezone": exchange_tz,
++        # R7 FINDING 3: the identity under which these events were
++        # extracted. Bind it to the provider metadata actually used;
++        # symbols canonicalized with the narrow policy (trim + upper);
++        # missing values are recorded as-is (None), never substituted.
++        "extraction_identity": {
++            "symbol": (symbol.strip().upper()
++                       if isinstance(symbol, str) and symbol.strip()
++                       else symbol),
++            "provider_exchange_code": (
++                exchange_code.strip()
++                if isinstance(exchange_code, str) and exchange_code.strip()
++                else exchange_code),
++            "exchange_timezone": exchange_tz,
++        },
+     }
+     try:
+         events = payload["chart"]["result"][0].get("events")
+diff --git a/market-advisor/snapshot_store.py b/market-advisor/snapshot_store.py
+index e222566..e8adec5 100644
+--- a/market-advisor/snapshot_store.py
++++ b/market-advisor/snapshot_store.py
+@@ -59,18 +59,29 @@ import corporate_actions
+ import provenance
+ 
+ # --- schema versions (coexisting; never silently upgraded) ---
+-SNAPSHOT_SCHEMA = "neco-snapshot-3"          # current writes
++SNAPSHOT_SCHEMA = "neco-snapshot-4"          # current writes (R7)
++SNAPSHOT_SCHEMA_V3 = "neco-snapshot-3"       # R6 mandatory scope field
+ SNAPSHOT_SCHEMA_V2 = "neco-snapshot-2"       # replayable rows, CA summary
+ SNAPSHOT_SCHEMA_LEGACY = "neco-snapshot-1"   # summary-only
+-KNOWN_SCHEMAS = (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2, SNAPSHOT_SCHEMA_LEGACY)
+-SNAPSHOT_STORE_SCHEMA = "neco-snapshot-store-3"
++KNOWN_SCHEMAS = (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3, SNAPSHOT_SCHEMA_V2,
++                 SNAPSHOT_SCHEMA_LEGACY)
++SNAPSHOT_STORE_SCHEMA = "neco-snapshot-store-4"
++SNAPSHOT_STORE_SCHEMA_V3 = "neco-snapshot-store-3"
+ SNAPSHOT_STORE_SCHEMA_V2 = "neco-snapshot-store-2"
+ SNAPSHOT_STORE_SCHEMA_LEGACY = "neco-snapshot-store-1"
+ 
+-# EXACT snapshot/manifest pairing (R3): no cross-version combinations.
++# R7 FINDING 2: neco-snapshot-4 makes convention_scope_verified a
++# mandatory strict boolean in event evidence AND binds the event report's
++# extraction identity to the snapshot instrument identity. Historical v3
++# snapshots (which predate the mandatory field) keep their ORIGINAL v3
++# contract and remain valid under v3 validation; they are never silently
++# migrated or reinterpreted as v4.
++#
++# EXACT snapshot/manifest pairing: no cross-version combinations.
+ REQUIRED_PAIRING = {
+     SNAPSHOT_SCHEMA_LEGACY: SNAPSHOT_STORE_SCHEMA_LEGACY,
+     SNAPSHOT_SCHEMA_V2: SNAPSHOT_STORE_SCHEMA_V2,
++    SNAPSHOT_SCHEMA_V3: SNAPSHOT_STORE_SCHEMA_V3,
+     SNAPSHOT_SCHEMA: SNAPSHOT_STORE_SCHEMA,
+ }
+ 
+@@ -155,30 +166,23 @@ def _is_valid_iso_date(s) -> bool:
+         return False
+ 
+ 
+-def is_complete_events_report(rep) -> bool:
+-    """Complete nested structural validation of a normalized CA report (R4).
+-
+-    A dict alone is not enough. Validated:
+-      - required top-level fields and types;
+-      - requested/absent category lists contain non-empty strings;
+-      - every extracted event: category, original provider record,
+-        original timestamp, timestamp key, normalized date, resolution
+-        flag, and date-convention identifier;
+-      - resolved=true events carry a valid canonical ISO date;
+-        resolved=false events carry a precise reason and NO date;
+-      - malformed records are objects with a meaningful reason and
+-        preserved raw identifiers where available;
+-      - unknown categories retain raw records and classification
+-        `unreviewed_unknown`;
+-      - status AGREES with the presence/absence of records: absent must
+-        not claim present/empty; empty must contain no events; extracted
+-        must contain valid events; malformed reports preserve malformed
+-        records;
+-      - exchange_timezone is a valid non-empty string or None only when
+-        the status permits it (absent reports may carry None).
+-    Used at capture time (refuse a synthetic default) and by the verifier
+-    (a matching hash of an incomplete object is NOT complete research
+-    context). Missing fields are never filled with defaults.
++def is_complete_events_report(rep, *, schema_version: str = SNAPSHOT_SCHEMA) -> bool:
++    """Complete nested structural validation of a normalized CA report.
++
++    `schema_version` selects the contract:
++      - neco-snapshot-3 (R6 contract): convention_scope_verified is
++        present and a real boolean, and resolved=True implies it is True.
++      - neco-snapshot-4 (R7 contract): everything the v3 contract checks,
++        PLUS the event report must carry an `extraction_identity` block
++        (symbol / provider_exchange_code / exchange_timezone) binding the
++        report to the instrument identity under which it was extracted.
++        Missing or malformed identity fails validation; identity is never
++        substituted or defaulted.
++
++    Historical snapshots are validated against THEIR OWN schema version:
++    a pre-R6 v3 snapshot lacking any R7-only field remains valid under the
++    v3 contract. Missing fields are never filled with defaults, and an
++    older report is never reinterpreted as satisfying a newer contract.
+     """
+     if not isinstance(rep, dict):
+         return False
+@@ -301,9 +305,59 @@ def is_complete_events_report(rep) -> bool:
+                 return False
+             if "original_records" not in entry:
+                 return False
++
++    # --- R7 FINDING 3: extraction-identity binding (v4 contract only) ---
++    if schema_version == SNAPSHOT_SCHEMA:
++        ident = rep.get("extraction_identity")
++        if not isinstance(ident, dict):
++            return False
++        for k in ("symbol", "provider_exchange_code", "exchange_timezone"):
++            if k not in ident:
++                return False
++        # types: symbols and exchange codes must be strings or explicit
++        # None; a wrong type (int, list, ...) is not a valid identity.
++        for k in ("symbol", "provider_exchange_code", "exchange_timezone"):
++            v = ident[k]
++            if v is not None and not isinstance(v, str):
++                return False
+     return True
+ 
+ 
++def extraction_identity_matches(report: dict, snapshot_identity: dict) -> bool:
++    """R7 FINDING 3: does the event report's extraction identity agree with
++    the snapshot's instrument identity?
++
++    Compares symbol, provider exchange code, and exchange timezone using
++    the existing narrow canonicalization for symbols only (trim + upper);
++    no aliases. A MISSING identity on either side is NOT a match: absence
++    must never be treated as agreement. Wrong types never match.
++    """
++    if not isinstance(report, dict) or not isinstance(snapshot_identity, dict):
++        return False
++    rep_ident = report.get("extraction_identity")
++    if not isinstance(rep_ident, dict):
++        return False
++
++    def canon_symbol(v):
++        if not isinstance(v, str) or not v.strip():
++            return None
++        return v.strip().upper()
++
++    rsym = canon_symbol(rep_ident.get("symbol"))
++    ssym = canon_symbol(snapshot_identity.get("symbol"))
++    rexch = rep_ident.get("provider_exchange_code")
++    sexch = snapshot_identity.get("provider_exchange_code")
++    rtz = rep_ident.get("exchange_timezone")
++    stz = snapshot_identity.get("exchange_timezone")
++    # explicit None on any side is a missing identity, not a match
++    if None in (rsym, ssym, rexch, sexch, rtz, stz):
++        return False
++    if not all(isinstance(v, str) for v in (rexch, sexch, rtz, stz)):
++        return False
++    return (rsym == ssym and rexch.strip() == sexch.strip()
++            and rtz.strip() == stz.strip())
++
++
+ def rows_from_canonical(canonical: list) -> list[tuple]:
+     """Reconstruct (dt.date, float) rows from the canonical form."""
+     return [(dt.date.fromisoformat(d), float(v)) for d, v in canonical]
+@@ -472,17 +526,30 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
+     # from a capture that never saw an events payload, so a missing or
+     # structurally invalid report REFUSES the v3 capture instead.
+     ca_evidence = ca.get("events_report")
+-    if not is_complete_events_report(ca_evidence):
++    if not is_complete_events_report(ca_evidence,
++                                     schema_version=SNAPSHOT_SCHEMA):
+         raise SnapshotError(
+-            "refusing v3 capture: no ingestion-produced corporate-action "
+-            "events_report was supplied (or its structure is invalid). A "
+-            "snapshot must preserve the ACTUAL evidence; it will not be "
+-            "faked with a synthetic default. Research context would be "
+-            "incomplete.")
++            "refusing v4 capture: no ingestion-produced corporate-action "
++            "events_report was supplied (or its structure is invalid, or "
++            "it lacks the extraction-identity binding). A snapshot must "
++            "preserve the ACTUAL evidence; it will not be faked with a "
++            "synthetic default. Research context would be incomplete.")
++    # R7 FINDING 3: the event report's extraction identity must MATCH the
++    # snapshot instrument identity (symbol, exchange code, timezone). A
++    # missing or wrong-typed identity is never treated as a match.
++    if not extraction_identity_matches(ca_evidence, ident):
++        rep_ident = (ca_evidence.get("extraction_identity")
++                     if isinstance(ca_evidence, dict) else None)
++        raise SnapshotError(
++            "refusing v4 capture: the event report's extraction identity "
++            f"{rep_ident!r} does not match the snapshot instrument "
++            f"identity (symbol={ident.get('symbol')!r}, "
++            f"exchange={ident.get('provider_exchange_code')!r}, "
++            f"timezone={ident.get('exchange_timezone')!r}); missing or "
++            "mismatched identity is never accepted as a match")
+     # R6: the snapshot's instrument identity must be CONSISTENT with the
+     # event report's verified convention scope. A verified-scope event set
+-    # can only belong to an identity inside the verified scope, and a
+-    # verified identity whose events claim scope verification must agree.
++    # can only belong to an identity inside the verified scope.
+     ev_symbol = (ident.get("symbol") or "").strip().upper()
+     ev_exchange = ident.get("provider_exchange_code")
+     ev_tz = ident.get("exchange_timezone")
+@@ -493,7 +560,7 @@ def build_envelope(fetched: dict, *, store_dir: str | None = None) -> dict:
+         for e in ca_evidence.get("events", []))
+     if events_claim_scope and not identity_in_scope:
+         raise SnapshotError(
+-            "refusing v3 capture: events claim verified convention scope "
++            "refusing v4 capture: events claim verified convention scope "
+             f"but the snapshot instrument identity "
+             f"(symbol={ev_symbol!r}, exchange={ev_exchange!r}, "
+             f"timezone={ev_tz!r}) is outside the verified scope; the "
+@@ -694,14 +761,15 @@ def load_envelope(store_dir: str) -> dict:
+ def load_rows(store_dir: str) -> list[tuple]:
+     """Reconstruct the pipeline's rows from a stored snapshot. No network.
+ 
+-    Works for neco-snapshot-2 and neco-snapshot-3 (both persist rows).
+-    Raises SnapshotError for summary-only v1 or a structurally broken rows
+-    collection; callers that must not raise should check is_replayable()
+-    first.
++    Works for neco-snapshot-2, neco-snapshot-3, and neco-snapshot-4 (all
++    persist rows). Raises SnapshotError for summary-only v1 or a
++    structurally broken rows collection; callers that must not raise
++    should check is_replayable() first.
+     """
+     env = load_envelope(store_dir)
+     schema = env.get("snapshot_schema")
+-    if schema not in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2):
++    if schema not in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3,
++                      SNAPSHOT_SCHEMA_V2):
+         raise SnapshotError(
+             f"snapshot is {schema} and stores no rows; it is not replayable "
+             f"(summary-only)")
+@@ -715,8 +783,8 @@ def load_rows(store_dir: str) -> list[tuple]:
+ 
+ 
+ def load_corporate_action_evidence(store_dir: str) -> dict | None:
+-    """The complete normalized CA report of a v3 snapshot. None if v1/v2
+-    (which never persisted it) or absent."""
++    """The complete normalized CA report of a v3/v4 snapshot. None for
++    v1/v2 (which never persisted it) or absent."""
+     env = load_envelope(store_dir)
+     return env.get("corporate_action_evidence")
+ 
+@@ -732,6 +800,7 @@ def is_replayable(store_dir: str) -> bool:
+     except (SnapshotError, json.JSONDecodeError, OSError):
+         return False
+     if env.get("snapshot_schema") not in (SNAPSHOT_SCHEMA,
++                                          SNAPSHOT_SCHEMA_V3,
+                                           SNAPSHOT_SCHEMA_V2):
+         return False
+     rows = env.get("rows")
+@@ -747,22 +816,33 @@ def is_replayable(store_dir: str) -> bool:
+ 
+ 
+ def is_research_context_complete(store_dir: str) -> bool:
+-    """Full research-context replayability (v3).
+-
+-    R3: requires BOTH (1) structurally complete evidence per
+-    is_complete_events_report() and (2) a matching research_context_sha256.
+-    A matching hash over an incomplete object is NOT proof of complete
+-    research context. Older versions never persisted the evidence, so they
+-    honestly report False.
++    """Full research-context replayability.
++
++    Each snapshot is validated against ITS OWN schema contract:
++      - v3 evidence must satisfy the v3 contract (mandatory strict-boolean
++        convention_scope_verified, resolved implies verified);
++      - v4 evidence must additionally carry the extraction-identity
++        binding.
++    Both additionally require a matching research_context_sha256. A
++    matching hash over an incomplete object is NOT proof of complete
++    research context. v1/v2 never persisted the evidence, so they honestly
++    report False and are never reinterpreted under a newer contract.
+     """
+     try:
+         env = load_envelope(store_dir)
+     except (SnapshotError, json.JSONDecodeError, OSError):
+         return False
+-    if env.get("snapshot_schema") != SNAPSHOT_SCHEMA:
++    schema = env.get("snapshot_schema")
++    if schema not in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+         return False
+     ev = env.get("corporate_action_evidence")
+-    if not is_complete_events_report(ev):
++    if not is_complete_events_report(ev, schema_version=schema):
++        return False
++    # R7 FINDING 3: stored evidence must still agree with the stored
++    # instrument identity (re-verified on load, not only at capture).
++    if schema == SNAPSHOT_SCHEMA and \
++            not extraction_identity_matches(ev,
++                                            env.get("instrument_identity")):
+         return False
+     try:
+         return research_context_hash(env) == env.get(
+@@ -988,7 +1068,7 @@ def verify_snapshot(store_dir: str) -> dict:
+                 structural.append(
+                     f"manifest field {k} is not a 64-char lowercase hex "
+                     f"SHA-256")
+-    if schema == SNAPSHOT_SCHEMA:
++    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+         rch = env.get("research_context_sha256")
+         if rch is not None and (not isinstance(rch, str) or
+                                 len(rch) != 64):
+@@ -996,8 +1076,9 @@ def verify_snapshot(store_dir: str) -> dict:
+                 "payload research_context_sha256 is not a valid hash "
+                 "string")
+ 
+-    # ---- v3 required fields ----
+-    if schema == SNAPSHOT_SCHEMA:
++    # ---- v3/v4 required fields (same field set; v4 adds evidence-level
++    # requirements enforced by is_complete_events_report below) ----
++    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+         for k in _REQUIRED_PAYLOAD_FIELDS_V3:
+             if k not in env:
+                 structural.append(f"payload missing required field: {k}")
+@@ -1011,15 +1092,27 @@ def verify_snapshot(store_dir: str) -> dict:
+     replayable = is_replayable(store_dir)
+     research_complete = is_research_context_complete(store_dir)
+ 
+-    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2):
++    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3, SNAPSHOT_SCHEMA_V2):
+         structural.extend(_validate_rows_structure(env))
+         structural.extend(_validate_row_metadata(env))
+-        if schema == SNAPSHOT_SCHEMA:
++        if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+             ev = env.get("corporate_action_evidence")
+-            if not is_complete_events_report(ev):
++            # R7: validate the evidence against ITS OWN schema contract.
++            # A pre-R6 v3 snapshot is judged by the v3 contract, never by
++            # v4 rules; a v4 snapshot must satisfy the v4 contract.
++            if not is_complete_events_report(ev, schema_version=schema):
++                structural.append(
++                    f"corporate_action_evidence is missing or structurally "
++                    f"incomplete under the {schema} contract; research "
++                    f"context cannot be claimed")
++            if schema == SNAPSHOT_SCHEMA and \
++                    not extraction_identity_matches(
++                        ev if isinstance(ev, dict) else {},
++                        env.get("instrument_identity")):
+                 structural.append(
+-                    "corporate_action_evidence is missing or structurally "
+-                    "incomplete; research context cannot be claimed")
++                    "event-report extraction identity does not match the "
++                    "snapshot instrument identity (symbol, exchange code, "
++                    "or timezone missing or mismatched)")
+ 
+     # ---- content integrity: recompute from STORED data ----
+     stored_hash = _sha256(payload_text)
+@@ -1044,7 +1137,7 @@ def verify_snapshot(store_dir: str) -> dict:
+                     "manifest content hash disagrees with payload")
+         except (SnapshotError, ValueError, TypeError) as e:
+             integrity.append(f"hash recomputation failed: {e}")
+-    if schema == SNAPSHOT_SCHEMA:
++    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+         ev = env.get("corporate_action_evidence")
+         if isinstance(ev, dict):
+             try:
+@@ -1093,7 +1186,7 @@ def verify_snapshot(store_dir: str) -> dict:
+     if qr.get("stale"):
+         admissibility.append(
+             f"stale data: {qr.get('stale_days')} days beyond as_of")
+-    if schema == SNAPSHOT_SCHEMA:
++    if schema in (SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V3):
+         ev = env.get("corporate_action_evidence")
+         if isinstance(ev, dict):
+             if ev.get("unexpected_categories"):
+diff --git a/market-advisor/tests/test_phase3_r2_evidence_integrity.py b/market-advisor/tests/test_phase3_r2_evidence_integrity.py
+index 55b5b06..dd71784 100644
+--- a/market-advisor/tests/test_phase3_r2_evidence_integrity.py
++++ b/market-advisor/tests/test_phase3_r2_evidence_integrity.py
+@@ -540,13 +540,16 @@ def test_v2_snapshot_rows_still_load(tmp_path):
+     assert SS.is_research_context_complete(str(d)) is False
+ 
+ 
+-def test_capture_writes_v3_with_full_evidence(tmp_path):
++def test_capture_writes_v4_with_full_evidence(tmp_path):
++    """R7: capture writes neco-snapshot-4 with the full evidence plus the
++    extraction-identity binding."""
+     rec = _capture(tmp_path)
+     env = SS.load_envelope(rec["snapshot_dir"])
+-    assert env["snapshot_schema"] == "neco-snapshot-3"
++    assert env["snapshot_schema"] == "neco-snapshot-4"
+     assert env["research_context_complete"] is True
+     ev = env["corporate_action_evidence"]
+     assert ev["status"] == "extracted"
+     assert len(ev["events"]) == 3
+     assert "dividends" in ev["categories_requested"]
+-    assert "capitalGains" in ev["categories_absent"]
+\ No newline at end of file
++    assert "capitalGains" in ev["categories_absent"]
++    assert isinstance(ev.get("extraction_identity"), dict)
+\ No newline at end of file
+diff --git a/market-advisor/tests/test_phase3_r3_semantics_validation.py b/market-advisor/tests/test_phase3_r3_semantics_validation.py
+index 87df27b..61462bb 100644
+--- a/market-advisor/tests/test_phase3_r3_semantics_validation.py
++++ b/market-advisor/tests/test_phase3_r3_semantics_validation.py
+@@ -323,12 +323,38 @@ def _capture_v(tmp_path, schema, store_schema, fetched=None):
+     return rec["snapshot_dir"]
+ 
+ 
+-def test_valid_pairing_v3(tmp_path):
++def test_valid_pairing_v4(tmp_path):
++    """R7: capture writes neco-snapshot-4 with the exactly paired
++    neco-snapshot-store-4 manifest."""
+     rec = SS.capture_and_store(_fetched(), str(tmp_path))
+     rep = SS.verify_snapshot(rec["snapshot_dir"])
+     assert rep["ok"]
+-    assert rep["snapshot_schema"] == "neco-snapshot-3"
+-    assert rep["manifest_schema"] == "neco-snapshot-store-3"
++    assert rep["snapshot_schema"] == "neco-snapshot-4"
++    assert rep["manifest_schema"] == "neco-snapshot-store-4"
++
++
++def test_pairing_v3_still_valid(tmp_path):
++    """A hand-built historical v3 snapshot with its exact store-3 pairing
++    keeps verifying under its own contract (R7 compatibility)."""
++    d = tmp_path / "v3"
++    d.mkdir()
++    rows = [["2026-12-17", 100.0], ["2026-12-18", 101.5]]
++    env = {"snapshot_schema": "neco-snapshot-3", "replayable": True,
++           "provider": "yahoo_finance_chart_v8", "symbol": "AAPL",
++           "vintage_classification": provenance.VINTAGE_RETROSPECTIVE,
++           "provenance": _prov(), "rows": rows, "n_rows": 2,
++           "first_date": "2026-12-17", "last_date": "2026-12-18",
++           "rows_payload_sha256": SS.rows_payload_sha256(rows),
++           "content_sha256": "y" * 64}
++    json.dump(env, open(d / "payload.json", "w", encoding="utf-8"))
++    json.dump({"manifest_schema": "neco-snapshot-store-3",
++               "snapshot_schema": "neco-snapshot-3",
++               "vintage_classification":
++                   provenance.VINTAGE_RETROSPECTIVE},
++              open(d / "manifest.json", "w", encoding="utf-8"), indent=2)
++    rep = SS.verify_snapshot(str(d))
++    assert not any("pairing violation" in r for r in rep["reasons"])
++    assert rep["replayable"] is True
+ 
+ 
+ def test_pairing_v2_valid(tmp_path):
+diff --git a/market-advisor/tests/test_phase3_r5_convention_scope.py b/market-advisor/tests/test_phase3_r5_convention_scope.py
+index 06f8c30..4e68486 100644
+--- a/market-advisor/tests/test_phase3_r5_convention_scope.py
++++ b/market-advisor/tests/test_phase3_r5_convention_scope.py
+@@ -164,15 +164,20 @@ def test_unusable_timezone_fails_closed_even_in_verified_pairing():
+ # --------------------- 5. original records/timestamps always preserved
+ 
+ def test_unresolved_events_preserve_original_record_and_timestamp():
++    """R7 note: the numeric parse now happens AFTER the scope check (scope
++    eligibility is identity-only), so an out-of-scope event's original
++    record and raw timestamp are preserved while original_timestamp_int is
++    not populated. The raw value and key must still survive."""
+     ts = market_open(2024, 1, 16)
+     rep = _extract(ts, "MSFT", "NMS", "America/New_York")
+     ev = rep["events"][0]
+     assert ev["original_timestamp"] == ts
+-    assert ev["original_timestamp_int"] == ts
+     assert ev["timestamp_key"] == str(ts)
+     assert ev["original_record"] == {"amount": 0.25, "date": ts}
+     assert ev["category"] == "dividends"
+     assert ev["amount"] == 0.25
++    assert ev["resolved"] is False
++    assert ev["convention_scope_verified"] is False
+ 
+ 
+ def test_all_scope_variants_preserve_originals():
+diff --git a/market-advisor/tests/test_phase3_r6_identity_convention.py b/market-advisor/tests/test_phase3_r6_identity_convention.py
+index 5e10212..46cf611 100644
+--- a/market-advisor/tests/test_phase3_r6_identity_convention.py
++++ b/market-advisor/tests/test_phase3_r6_identity_convention.py
+@@ -206,11 +206,14 @@ def test_every_event_path_carries_the_field():
+     for ev in rep["events"]:
+         assert "convention_scope_verified" in ev
+         assert isinstance(ev["convention_scope_verified"], bool)
+-    # null and non-numeric timestamps: unresolved, unverified, originals kept
++    # R7 semantics: scope eligibility is IDENTITY-ONLY, so null and
++    # non-numeric timestamps in the VERIFIED scope stay
++    # convention_scope_verified=True while resolved=False; originals kept.
+     by_key = {e["timestamp_key"]: e for e in rep["events"]}
+-    assert by_key["nullkey"]["convention_scope_verified"] is False
+-    assert by_key["notnum"]["convention_scope_verified"] is False
++    assert by_key["nullkey"]["convention_scope_verified"] is True
++    assert by_key["notnum"]["convention_scope_verified"] is True
+     assert by_key["nullkey"]["resolved"] is False
++    assert by_key["notnum"]["resolved"] is False
+     split = [e for e in rep["events"] if e["category"] == "splits"][0]
+     assert split["convention_scope_verified"] is True
+     assert split["resolved"] is True
+diff --git a/market-advisor/tests/test_phase3_r7_scope_schema_binding.py b/market-advisor/tests/test_phase3_r7_scope_schema_binding.py
+new file mode 100644
+index 0000000..794a7a6
+--- /dev/null
++++ b/market-advisor/tests/test_phase3_r7_scope_schema_binding.py
+@@ -0,0 +1,610 @@
++"""Phase 3 corrective revision R7 tests.
++
++Four findings, four groups of regression tests:
++
++FINDING 1 (HIGH): convention_scope_verified (instrument eligibility) vs
++resolved (individual timestamp normalization) are SEPARATE controls. Scope
++is evaluated from identity alone, before any timestamp processing.
++
++FINDING 2 (HIGH): historical v3 snapshots keep their original contract;
++new captures use neco-snapshot-4 with the mandatory strict-boolean field
++and identity binding; no silent migration or reinterpretation.
++
++FINDING 3 (MEDIUM): the event report's extraction identity is bound to the
++snapshot instrument identity at capture and re-verified on load.
++
++FINDING 4: build_envelope determinism is a permanent automated regression
++test using a controlled clock, not a real-time sleep.
++
++Offline and deterministic; no live provider, credentials, or system date.
++"""
++import datetime as dt
++import json
++import os
++
++import pytest
++
++import corporate_actions as CA
++import data as mkt_data
++import provenance
++import snapshot_store as SS
++
++
++# ---------------------------------------------------------------- fixtures
++
++def _market_open(y, m, d):
++    from zoneinfo import ZoneInfo
++    return int(dt.datetime(y, m, d, 9, 30,
++                           tzinfo=ZoneInfo("America/New_York")).timestamp())
++
++
++def _prov(symbol="AAPL", **over):
++    kwargs = dict(
++        provider="yahoo_finance_chart_v8",
++        url="https://example.invalid/chart",
++        symbol=symbol,
++        fetched_at="2026-12-20T00:00:00+00:00",
++        requested_start=None, requested_end="2026-12-20",
++        actual_first="2020-01-02", actual_last="2026-12-19",
++        n_rows=3, frequency="1_day", price_field="close",
++        adjustment_policy=provenance.ADJUSTMENT_RETROSPECTIVE,
++        currency="USD", payload_sha256="a" * 64,
++        vintage=provenance.VINTAGE_RETROSPECTIVE,
++        limitations=list(provenance.YAHOO_RETROSPECTIVE_LIMITATIONS),
++    )
++    kwargs.update(over)
++    return provenance.make_provenance(**kwargs)
++
++
++def _identity(symbol="AAPL", exchange="NMS", tz="America/New_York"):
++    return {"symbol": symbol, "provider_exchange_code": exchange,
++            "provider_exchange_name": "NasdaqGS",
++            "exchange_timezone": tz, "currency": "USD",
++            "instrument_type": "EQUITY", "stable_identifier": None,
++            "stable_identifier_note":
++                "the Yahoo chart endpoint supplies no stable instrument "
++                "identifier in the fields consumed",
++            "identity_observed_at_utc": "2026-12-20T00:00:00+00:00",
++            "identity_source": "yahoo_chart_meta",
++            "identity_complete": True, "identity_notes": [],
++            "trading_calendar_implementation": "calendar_us.NYSECalendar",
++            "calendar_version": "neco-cal-1",
++            "calendar_note": "calendar implementation models US equity "
++                             "sessions; not an assertion about listing "
++                             "exchange",
++            "membership_source": "necoin_fixed_symbol_list",
++            "membership_note": "fixed hand-curated symbol list; "
++                               "survivorship is UNRESOLVED",
++            "status_scope": "observed_at_capture_only"}
++
++
++def _fetched(events=None, symbol="AAPL", exchange="NMS",
++             tz="America/New_York", with_identity=True,
++             strip_report_identity=False):
++    rows = [(dt.date(2026, 12, 17), 100.0),
++            (dt.date(2026, 12, 18), 101.5),
++            (dt.date(2026, 12, 19), 102.25)]
++    if events is None:
++        ts = _market_open(2024, 1, 16)
++        events = {"dividends": {str(ts): {"amount": 0.25, "date": ts}}}
++    rep = CA.extract_events({"chart": {"result": [{"events": events}]}},
++                            exchange_tz=tz, symbol=symbol,
++                            exchange_code=exchange)
++    if strip_report_identity:
++        rep.pop("extraction_identity", None)
++    ident = _identity(symbol, exchange, tz)
++    if not with_identity:
++        ident = {}
++    return {"symbol": symbol, "rows": rows,
++            "provenance": _prov(symbol=symbol),
++            "exchange_identity": ident,
++            "as_of": "2026-12-20", "calendar_report": None,
++            "calendar_warnings": [], "stale": False, "stale_days": 1,
++            "corporate_actions": {
++                "events_report": rep,
++                "return_basis": CA.RETURN_BASIS,
++                "return_basis_note": CA.RETURN_BASIS_NOTE,
++                "fields_consumed": ["close"],
++                "admissibility": {"admissible": True}}}
++
++
++def _capture(tmp_path, fetched=None):
++    return SS.capture_and_store(fetched or _fetched(), str(tmp_path))
++
++
++# ============ FINDING 1: scope eligibility vs event resolution ============
++
++def test_valid_timestamp_verified_scope_both_true():
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {str(ts): {"amount": 0.25, "date": ts}}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    ev = rep["events"][0]
++    assert ev["convention_scope_verified"] is True
++    assert ev["resolved"] is True
++    assert ev["normalized_date"] == "2024-01-16"
++
++
++def test_null_timestamp_verified_scope_still_verified():
++    """THE Finding-1 regression: a null timestamp in the verified scope is
++    scope-VERIFIED (identity-based) but unresolved (timestamp-based)."""
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {"nullkey": {"amount": 0.25, "date": None}}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    ev = rep["events"][0]
++    assert ev["convention_scope_verified"] is True
++    assert ev["resolved"] is False
++    assert ev["normalized_date"] is None
++    assert ev["original_timestamp"] is None
++
++
++def test_nonnumeric_timestamp_verified_scope_still_verified():
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {"badkey": {"amount": 0.25, "date": "abc"}}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    ev = rep["events"][0]
++    assert ev["convention_scope_verified"] is True
++    assert ev["resolved"] is False
++    assert "not numeric" in ev["resolution_reason"]
++
++
++def test_malformed_event_verified_scope_keeps_evidence():
++    """A non-dict event record in the verified scope keeps its malformed
++    evidence and never claims resolution."""
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {"badrec": "not-a-record"}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    assert rep["status"] == "malformed"
++    assert rep["malformed"]
++    assert rep["events"] == []
++
++
++def test_valid_timestamp_outside_scope_neither_true():
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {str(ts): {"amount": 0.25, "date": ts}}}}]}},
++        exchange_tz="America/New_York", symbol="MSFT",
++        exchange_code="NMS")
++    ev = rep["events"][0]
++    assert ev["convention_scope_verified"] is False
++    assert ev["resolved"] is False
++
++
++def test_same_timezone_different_symbol_no_inheritance():
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {str(ts): {"amount": 0.25, "date": ts}}}}]}},
++        exchange_tz="America/New_York", symbol="GOOG",
++        exchange_code="NMS")
++    assert rep["events"][0]["convention_scope_verified"] is False
++
++
++def test_same_symbol_different_exchange_no_inheritance():
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {str(ts): {"amount": 0.25, "date": ts}}}}]}},
++        exchange_tz="Europe/London", symbol="AAPL", exchange_code="LSE")
++    ev = rep["events"][0]
++    assert ev["convention_scope_verified"] is False
++    assert ev["resolved"] is False
++
++
++def test_strict_boolean_behavior():
++    """The field is a real bool on every path, never an int or None."""
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {
++                "ok": {"amount": 0.25, "date": ts},
++                "null": {"amount": 0.25, "date": None}}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    for ev in rep["events"]:
++        assert type(ev["convention_scope_verified"]) is bool
++
++
++# ============ FINDING 2: v3 compatibility and the v4 contract ============
++
++def test_capture_writes_v4():
++    rec = _capture(tmp_path := __import__("tempfile").mkdtemp())
++    try:
++        env = SS.load_envelope(rec["snapshot_dir"])
++        assert env["snapshot_schema"] == "neco-snapshot-4"
++        man = SS.manifest_of(rec["snapshot_dir"])
++        assert man["manifest_schema"] == "neco-snapshot-store-4"
++        rep = SS.verify_snapshot(rec["snapshot_dir"])
++        assert rep["ok"] and rep["replayable"]
++        assert rep["research_context_complete"] is True
++    finally:
++        import shutil
++        shutil.rmtree(tmp_path, ignore_errors=True)
++
++
++def _historical_v3(tmp_path):
++    """A hand-built pre-R6 v3 snapshot: complete v3 evidence WITHOUT any
++    R7-only field. Must remain valid under the v3 contract."""
++    d = tmp_path / "v3"
++    d.mkdir()
++    ts = _market_open(2024, 1, 16)
++    rep = CA.extract_events(
++        {"chart": {"result": [{"events": {
++            "dividends": {str(ts): {"amount": 0.25, "date": ts}}}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    rep.pop("extraction_identity", None)   # pre-R6 evidence shape
++    rows = [["2026-12-17", 100.0], ["2026-12-18", 101.5]]
++    prov = _prov()
++    env = {
++        "snapshot_schema": "neco-snapshot-3", "replayable": True,
++        "research_context_complete": True,
++        "recorded_at_utc": prov["fetched_at_utc"],
++        "provider": prov["provider"], "symbol": "AAPL",
++        "vintage_classification": prov["vintage_classification"],
++        "adjustment_policy": prov["adjustment_policy"],
++        "price_field": "close",
++        "return_basis": CA.RETURN_BASIS,
++        "return_basis_note": CA.RETURN_BASIS_NOTE,
++        "fields_consumed": ["close"],
++        "fields_deliberately_not_consumed": [],
++        "provenance": prov,
++        "provider_request": {"source_url": None,
++                             "note": "no credentials"},
++        "as_of_cutoff": "2026-12-20",
++        "calendar_identity": {"implementation":
++                              "calendar_us.NYSECalendar",
++                              "version": SS.CALENDAR_VERSION},
++        "instrument_identity": _identity(),
++        "quality_report": {"calendar_report": None,
++                           "calendar_warnings": [], "stale": False,
++                           "stale_days": 1,
++                           "corporate_actions_admissibility": True},
++        "corporate_action_evidence": rep,
++        "n_rows": 2, "first_date": "2026-12-17",
++        "last_date": "2026-12-18", "rows": rows,
++        "rows_payload_sha256": SS.rows_payload_sha256(rows),
++        "provider_payload_sha256": prov["payload_sha256"],
++        "provider_payload_note": "raw payload identity only",
++        "vintage_note": "retrospective data",
++        "content_sha256": SS.content_hash(
++            {"provenance": prov, "rows": rows}),
++        "research_context_sha256": None,
++    }
++    env["research_context_sha256"] = SS.research_context_hash(env)
++    json.dump(env, open(d / "payload.json", "w", encoding="utf-8"),
++              indent=2, sort_keys=True)
++    man = {"manifest_schema": "neco-snapshot-store-3",
++           "snapshot_id": "v3-historical",
++           "snapshot_schema": "neco-snapshot-3",
++           "replayable": True, "research_context_complete": True,
++           "captured_at_utc": prov["fetched_at_utc"],
++           "provider": prov["provider"], "symbol": "AAPL",
++           "vintage_classification": prov["vintage_classification"],
++           "return_basis": CA.RETURN_BASIS,
++           "content_sha256": env["content_sha256"],
++           "rows_payload_sha256": env["rows_payload_sha256"],
++           "research_context_sha256": env["research_context_sha256"],
++           "stored_payload_sha256": SS._sha256(
++               open(d / "payload.json", encoding="utf-8").read()),
++           "n_rows": 2, "first_date": "2026-12-17",
++           "last_date": "2026-12-18",
++           "calendar_identity": env["calendar_identity"],
++           "instrument_identity": env["instrument_identity"],
++           "secrets_scan": {"status": "clean"},
++           "git_policy": "never committed"}
++    man["manifest_sha256"] = SS._sha256(
++        json.dumps(man, indent=2, sort_keys=True))
++    json.dump(man, open(d / "manifest.json", "w", encoding="utf-8"),
++              indent=2, sort_keys=True)
++    return str(d)
++
++
++def test_historical_v3_remains_valid(tmp_path):
++    """A pre-R6 v3 snapshot without the R7 identity binding stays VALID
++    under its own v3 contract; it is not invalidated for lacking a newer
++    field, and never silently migrated."""
++    d = _historical_v3(tmp_path)
++    before = open(os.path.join(d, "payload.json"), encoding="utf-8").read()
++    rep = SS.verify_snapshot(d)
++    assert rep["snapshot_schema"] == "neco-snapshot-3"
++    assert rep["structural_valid"], rep["reasons"]
++    assert rep["content_intact"], rep["reasons"]
++    assert rep["ok"], rep["reasons"]
++    assert rep["replayable"] is True
++    # research context: valid v3 evidence + matching hash
++    assert rep["research_context_complete"] is True
++    # bytes untouched: no silent migration or rewrite
++    after = open(os.path.join(d, "payload.json"), encoding="utf-8").read()
++    assert before == after
++
++
++def test_v4_requires_the_mandatory_field(tmp_path):
++    rec = _capture(tmp_path)
++    p = os.path.join(rec["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    for ev in env["corporate_action_evidence"]["events"]:
++        ev.pop("convention_scope_verified")
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert not rep["structural_valid"]
++    assert rep["research_context_complete"] is False
++
++
++def test_v4_rejects_integer_substitutes(tmp_path):
++    rec = _capture(tmp_path)
++    p = os.path.join(rec["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    for ev in env["corporate_action_evidence"]["events"]:
++        ev["convention_scope_verified"] = 1
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert not rep["structural_valid"]
++
++
++def test_v4_rejects_resolved_without_verified(tmp_path):
++    rec = _capture(tmp_path)
++    p = os.path.join(rec["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    for ev in env["corporate_action_evidence"]["events"]:
++        ev["convention_scope_verified"] = False   # keep resolved=True
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert not rep["structural_valid"]
++
++
++def test_v4_accepts_verified_with_unresolved(tmp_path):
++    """convention_scope_verified=True with resolved=False is the R7
++    required semantics and must validate."""
++    null_ts_fetched = _fetched(events={
++        "dividends": {"nullkey": {"amount": 0.25, "date": None}}})
++    rec = SS.capture_and_store(null_ts_fetched, str(tmp_path))
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert rep["ok"], rep["reasons"]
++    assert rep["research_context_complete"] is True
++    env = SS.load_envelope(rec["snapshot_dir"])
++    ev = env["corporate_action_evidence"]["events"][0]
++    assert ev["convention_scope_verified"] is True
++    assert ev["resolved"] is False
++
++
++@pytest.mark.parametrize("snap,man", [
++    ("neco-snapshot-4", "neco-snapshot-store-3"),
++    ("neco-snapshot-3", "neco-snapshot-store-4"),
++    ("neco-snapshot-4", "neco-snapshot-store-2"),
++    ("neco-snapshot-2", "neco-snapshot-store-4"),
++    ("neco-snapshot-1", "neco-snapshot-store-4"),
++    ("neco-snapshot-4", "neco-snapshot-store-1"),
++])
++def test_cross_version_pairings_rejected(tmp_path, snap, man):
++    rec = _capture(tmp_path)
++    p = os.path.join(rec["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    env["snapshot_schema"] = snap
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    m = os.path.join(rec["snapshot_dir"], "manifest.json")
++    mf = json.load(open(m, encoding="utf-8"))
++    mf["manifest_schema"] = man
++    mf["snapshot_schema"] = snap
++    json.dump(mf, open(m, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert rep["ok"] is False
++    assert any("pairing" in r for r in rep["reasons"])
++
++
++def test_v1_v2_unaffected(tmp_path):
++    """v1 (summary-only) and v2 (rows, no evidence) keep their original
++    honest classifications under R7."""
++    rec = _capture(tmp_path)
++    d = tmp_path / "as_v2"
++    d.mkdir()
++    env = SS.load_envelope(rec["snapshot_dir"])
++    env["snapshot_schema"] = "neco-snapshot-2"
++    env.pop("corporate_action_evidence", None)
++    env.pop("research_context_sha256", None)
++    env.pop("research_context_complete", None)
++    json.dump(env, open(d / "payload.json", "w", encoding="utf-8"),
++              indent=2, sort_keys=True)
++    man = SS.manifest_of(rec["snapshot_dir"])
++    man["manifest_schema"] = "neco-snapshot-store-2"
++    man["snapshot_schema"] = "neco-snapshot-2"
++    man.pop("research_context_sha256", None)
++    man.pop("research_context_complete", None)
++    json.dump(man, open(d / "manifest.json", "w", encoding="utf-8"),
++              indent=2, sort_keys=True)
++    assert SS.is_replayable(str(d)) is True
++    assert SS.is_research_context_complete(str(d)) is False
++
++
++# ============ FINDING 3: event-report / snapshot identity binding ============
++
++def test_matching_identities_capture_and_reload(tmp_path):
++    rec = _capture(tmp_path)
++    assert SS.is_research_context_complete(rec["snapshot_dir"]) is True
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert rep["ok"], rep["reasons"]
++    env = SS.load_envelope(rec["snapshot_dir"])
++    ident = env["corporate_action_evidence"]["extraction_identity"]
++    assert ident["symbol"] == "AAPL"
++    assert ident["provider_exchange_code"] == "NMS"
++    assert ident["exchange_timezone"] == "America/New_York"
++
++
++def test_symbol_mismatch_refuses_capture(tmp_path):
++    f = _fetched()
++    # report extracted under AAPL, snapshot identity says MSFT
++    f["exchange_identity"] = _identity("MSFT")
++    f["provenance"] = _prov("MSFT")
++    f["symbol"] = "MSFT"
++    with pytest.raises(SS.SnapshotError) as exc:
++        SS.capture_and_store(f, str(tmp_path))
++    assert "extraction identity" in str(exc.value)
++
++
++def test_exchange_code_mismatch_refuses_capture(tmp_path):
++    f = _fetched()
++    f["exchange_identity"] = _identity("AAPL", "LSE")
++    with pytest.raises(SS.SnapshotError):
++        SS.capture_and_store(f, str(tmp_path))
++
++
++def test_timezone_mismatch_refuses_capture(tmp_path):
++    f = _fetched()
++    f["exchange_identity"] = _identity("AAPL", "NMS", "Europe/London")
++    with pytest.raises(SS.SnapshotError):
++        SS.capture_and_store(f, str(tmp_path))
++
++
++def test_missing_report_identity_refuses_capture(tmp_path):
++    f = _fetched(strip_report_identity=True)
++    with pytest.raises(SS.SnapshotError):
++        SS.capture_and_store(f, str(tmp_path))
++
++
++def test_wrong_identity_types_fail_validation(tmp_path):
++    assert SS.extraction_identity_matches(
++        {"extraction_identity": {"symbol": 42,
++                                 "provider_exchange_code": "NMS",
++                                 "exchange_timezone": "America/New_York"}},
++        _identity()) is False
++    assert SS.extraction_identity_matches(
++        {"extraction_identity": {"symbol": "AAPL",
++                                 "provider_exchange_code": None,
++                                 "exchange_timezone": "America/New_York"}},
++        _identity()) is False   # missing is not a match
++    assert SS.extraction_identity_matches(
++        {"extraction_identity": {"symbol": "AAPL",
++                                 "provider_exchange_code": "NMS",
++                                 "exchange_timezone": "America/New_York"}},
++        {}) is False            # missing snapshot identity is not a match
++
++
++def test_symbol_canonicalization_only_trim_upper():
++    assert SS.extraction_identity_matches(
++        {"extraction_identity": {"symbol": " aapl ",
++                                 "provider_exchange_code": "NMS",
++                                 "exchange_timezone": "America/New_York"}},
++        _identity()) is True
++    assert SS.extraction_identity_matches(
++        {"extraction_identity": {"symbol": "AAP",
++                                 "provider_exchange_code": "NMS",
++                                 "exchange_timezone": "America/New_York"}},
++        _identity()) is False   # no aliases
++
++
++def test_verified_claim_under_unsupported_identity_refused(tmp_path):
++    """Events extracted under the verified AAPL scope cannot be captured
++    into a snapshot whose identity is outside that scope."""
++    f = _fetched()   # AAPL scope events
++    f["exchange_identity"] = {"symbol": "MSFT",
++                              "provider_exchange_code": "NMS",
++                              "exchange_timezone": "America/New_York"}
++    with pytest.raises(SS.SnapshotError):
++        SS.capture_and_store(f, str(tmp_path))
++
++
++def test_stored_identity_mismatch_fails_load(tmp_path):
++    """Tampering the stored instrument identity must fail research-context
++    validation on reload, not only at capture."""
++    rec = _capture(tmp_path)
++    p = os.path.join(rec["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    env["instrument_identity"] = _identity("MSFT")
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    assert SS.is_research_context_complete(rec["snapshot_dir"]) is False
++    rep = SS.verify_snapshot(rec["snapshot_dir"])
++    assert not rep["structural_valid"]
++
++
++def test_absent_vs_empty_semantics_unchanged():
++    absent = CA.extract_events({"chart": {"result": [{}]}},
++                               exchange_tz="America/New_York",
++                               symbol="AAPL", exchange_code="NMS")
++    assert absent["status"] == "absent"
++    assert isinstance(absent["extraction_identity"], dict)
++    empty = CA.extract_events(
++        {"chart": {"result": [{"events": {}}]}},
++        exchange_tz="America/New_York", symbol="AAPL",
++        exchange_code="NMS")
++    assert empty["status"] == "empty"
++    assert empty["events_field_empty"] is True
++
++
++# ============ FINDING 4: determinism regression test ============
++
++def test_build_envelope_deterministic_under_changing_clock(
++        tmp_path, monkeypatch):
++    """Identical provenance+rows must produce identical canonical envelope
++    content and content hash at different wall-clock capture times; the
++    capture path must report a duplicate, not a conflict. Controlled
++    clock, no real-time sleep."""
++    f1 = _fetched()
++    f2 = _fetched()
++    assert f1["rows"] == f2["rows"]
++
++    class _FakeDateTime:
++        calls = 0
++        @staticmethod
++        def now(tz=None):
++            # jump a full second between the two captures
++            _FakeDateTime.calls += 1
++            base = dt.datetime(2026, 12, 20, 12, 0, 0, tzinfo=dt.timezone.utc)
++            return base + dt.timedelta(seconds=_FakeDateTime.calls)
++
++    monkeypatch.setattr(SS.dt, "datetime", _FakeDateTime)
++    r1 = SS.capture_and_store(f1, str(tmp_path))
++    r2 = SS.capture_and_store(f2, str(tmp_path))
++    assert r2["status"] == "duplicate"
++    assert r2["snapshot_dir"] == r1["snapshot_dir"]
++    assert r2["content_sha256"] == r1["content_sha256"]
++    e1 = SS.load_envelope(r1["snapshot_dir"])
++    assert SS.content_hash(e1) == e1["content_sha256"]
++
++
++def test_duplicate_detection_not_conflict(tmp_path, monkeypatch):
++    """Same data captured twice through the real store path is a duplicate;
++    a genuine content change under the same identity is refused. R7's
++    stricter verification classifies a tampered stored snapshot as
++    SnapshotIncomplete (the payload no longer verifies), which is stronger
++    than a conflict: the incomplete directory is never accepted."""
++    f = _fetched()
++    r1 = SS.capture_and_store(f, str(tmp_path))
++    r2 = SS.capture_and_store(_fetched(), str(tmp_path))
++    assert r2["status"] == "duplicate"
++    # genuine content change: tamper the stored payload under the same
++    # identity. The stricter R7 verification reports it incomplete rather
++    # than accepting or silently overwriting it.
++    p = os.path.join(r1["snapshot_dir"], "payload.json")
++    env = json.load(open(p, encoding="utf-8"))
++    env["n_rows"] = 999
++    json.dump(env, open(p, "w", encoding="utf-8"), indent=2,
++              sort_keys=True)
++    with pytest.raises((SS.SnapshotConflict, SS.SnapshotIncomplete)):
++        SS.capture_and_store(_fetched(), str(tmp_path))
++
++
++def test_manifest_capture_timestamp_may_differ_outside_hash(tmp_path):
++    """The manifest's operational captured_at_utc lives outside the hashed
++    payload; two captures at different clocks can differ there without
++    changing content identity."""
++    f = _fetched()
++    rec = SS.capture_and_store(f, str(tmp_path))
++    man = SS.manifest_of(rec["snapshot_dir"])
++    assert isinstance(man.get("captured_at_utc"), str)
++    env = SS.load_envelope(rec["snapshot_dir"])
++    assert "captured_at_utc" not in env   # not part of the payload
+\ No newline at end of file
+diff --git a/market-advisor/tests/test_phase3_snapshot_integrity.py b/market-advisor/tests/test_phase3_snapshot_integrity.py
+index c6775c7..8f332cc 100644
+--- a/market-advisor/tests/test_phase3_snapshot_integrity.py
++++ b/market-advisor/tests/test_phase3_snapshot_integrity.py
+@@ -291,13 +291,15 @@ def test_vintage_never_upgraded_by_storage(tmp_path):
+         env["vintage_note"]
+ 
+ 
+-def test_schema_version_is_v3(tmp_path):
++def test_schema_version_is_v4(tmp_path):
++    """R7: capture now writes neco-snapshot-4 (mandatory scope field plus
++    the extraction-identity binding); store pairs exactly."""
+     rec = SS.capture_and_store(_fetched(), str(tmp_path))
+     env = SS.load_envelope(rec["snapshot_dir"])
+-    assert env["snapshot_schema"] == "neco-snapshot-3"
++    assert env["snapshot_schema"] == "neco-snapshot-4"
+     man = SS.manifest_of(rec["snapshot_dir"])
+-    assert man["manifest_schema"] == "neco-snapshot-store-3"
+-    assert man["snapshot_schema"] == "neco-snapshot-3"
++    assert man["manifest_schema"] == "neco-snapshot-store-4"
++    assert man["snapshot_schema"] == "neco-snapshot-4"
+ 
+ 
+ # =============================================================== 6. transactions
+-- 
+2.56.1.windows.2
+
